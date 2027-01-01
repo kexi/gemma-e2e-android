@@ -350,9 +350,11 @@ export class AdbClient {
 
   async swipe(
     direction: SwipeDirection,
-    screen: { width: number; height: number } = DEFAULT_SCREEN,
+    given?: { width: number; height: number },
     durationMs = 300,
   ): Promise<void> {
+    // Asked on every swipe rather than cached: a rotation swaps the two.
+    const screen = given ?? (await this.screenSize());
     const vector = SWIPE_VECTORS[direction];
     await this.exec([
       "shell",
@@ -425,10 +427,17 @@ export class AdbClient {
     await this.exec(["shell", "am", "force-stop", pkg]);
   }
 
-  /** Screen size in pixels, for turning fractional swipe vectors into coordinates. */
+  /**
+   * Screen size in pixels, for turning fractional swipe vectors into coordinates.
+   *
+   * `cur=` in `dumpsys window displays` rather than `wm size`: input
+   * coordinates follow the current rotation, and `wm size` keeps reporting the
+   * portrait size on a device held sideways. `cur` also reflects a size
+   * override, which `wm size` prints on a second line.
+   */
   async screenSize(): Promise<{ width: number; height: number }> {
-    const stdout = await this.exec(["shell", "wm", "size"]);
-    const match = /(\d+)x(\d+)/.exec(stdout);
+    const stdout = await this.exec(["shell", "dumpsys", "window", "displays"]);
+    const match = /\bcur=(\d+)x(\d+)/.exec(stdout);
     if (!match) {
       return DEFAULT_SCREEN;
     }

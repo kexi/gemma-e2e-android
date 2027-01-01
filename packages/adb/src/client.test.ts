@@ -152,6 +152,12 @@ describe("input commands", () => {
     ]);
   });
 
+  test("swipe stays on the screen of a device smaller than the default", async () => {
+    const { calls, run } = recorder(["    init=720x1280 320dpi cur=720x1280 app=720x1232\n"]);
+    await new AdbClient({ run }).swipe("up");
+    expect(calls[1]?.slice(4)).toEqual(["360", "896", "360", "384", "300"]);
+  });
+
   test("swipe left travels right-to-left", async () => {
     const { calls, run } = recorder();
     await new AdbClient({ run }).swipe("left", { width: 1000, height: 2000 });
@@ -244,9 +250,11 @@ describe("app lifecycle", () => {
 });
 
 describe("screenSize", () => {
-  test("parses wm size output", async () => {
-    const { run } = recorder(["Physical size: 1080x2400\n"]);
-    expect(await new AdbClient({ run }).screenSize()).toEqual({ width: 1080, height: 2400 });
+  test("reads the size in the current rotation, not the panel's own", async () => {
+    const { run } = recorder([
+      "    init=720x1280 320dpi cur=1280x720 app=1280x672 rng=720x672-1280x1232\n",
+    ]);
+    expect(await new AdbClient({ run }).screenSize()).toEqual({ width: 1280, height: 720 });
   });
 
   test("falls back to a default when the output is unrecognised", async () => {
