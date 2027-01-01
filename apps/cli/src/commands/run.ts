@@ -63,6 +63,7 @@ export const RUN_HELP = helpText({
     { flags: "list", description: "list the most recent runs" },
     { flags: "get RUN_ID", description: "show one run and its steps" },
     { flags: "watch RUN_ID", description: "follow a run's timeline to its verdict" },
+    { flags: "cancel RUN_ID", description: "stop a run that is waiting or under way" },
   ],
 });
 
@@ -93,6 +94,11 @@ const SUBCOMMAND_HELP: Record<string, string> = {
     usage: [`${PROGRAM} run watch [OPTION]... RUN_ID`],
     description:
       "Follow a run's timeline to its verdict and exit with it.\n\nThe timeline is replayed from the start, so watching a run that has already\nfinished prints the whole thing.",
+  }),
+  cancel: helpText({
+    usage: [`${PROGRAM} run cancel [OPTION]... RUN_ID`],
+    description:
+      "Stop a run that is waiting or under way.\n\nThe command returns once the server has taken the request. A run that was\nunder way finishes the action it has started, then ends with status 'error'.",
   }),
 };
 
@@ -134,6 +140,9 @@ export async function runCommand(
     case "get":
       rejectExtraOperands(parsed.operands, 1, command);
       return await getRun(context, requireOperand(parsed.operands, "run id", command), timing);
+    case "cancel":
+      rejectExtraOperands(parsed.operands, 1, command);
+      return await cancelRun(context, requireOperand(parsed.operands, "run id", command));
     default:
       rejectExtraOperands(parsed.operands, 1, command);
       return await watchRun(context, requireOperand(parsed.operands, "run id", command), timing);
@@ -218,6 +227,18 @@ async function listRuns(context: Context): Promise<ExitCode> {
   }
 
   context.out(renderRunList(runs, context.style));
+  return EXIT_OK;
+}
+
+async function cancelRun(context: Context, runId: string): Promise<ExitCode> {
+  const cancelled = await context.client.cancelRun(runId);
+
+  if (context.json) {
+    printJson(context, cancelled);
+    return EXIT_OK;
+  }
+
+  context.out(`cancelling ${cancelled.runId}`);
   return EXIT_OK;
 }
 

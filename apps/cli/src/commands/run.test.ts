@@ -306,6 +306,35 @@ describe("run start", () => {
   });
 });
 
+describe("run cancel", () => {
+  test("asks the server to stop the run", async () => {
+    const asked: string[] = [];
+    await withServer(
+      (request) => {
+        asked.push(`${request.method} ${new URL(request.url).pathname}`);
+        return Response.json({ runId: "run-1" }, { status: 202 });
+      },
+      async (client) => {
+        const captured = captureContext(client);
+        expect(await runCommand(["run-1"], captured.context, "cancel", FAST)).toBe(0);
+        expect(captured.out).toEqual(["cancelling run-1"]);
+      },
+    );
+    expect(asked).toEqual(["POST /api/runs/run-1/cancel"]);
+  });
+
+  test("reports a run that has already finished", async () => {
+    await withServer(
+      () => Response.json({ error: "the run has already finished" }, { status: 409 }),
+      async (client) => {
+        const captured = captureContext(client);
+        const error = await rejection(runCommand(["run-1"], captured.context, "cancel", FAST));
+        expect(error.message).toBe("the run has already finished");
+      },
+    );
+  });
+});
+
 describe("run watch", () => {
   test("retries while the run has not been written yet, then follows it", async () => {
     let lookups = 0;

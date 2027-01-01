@@ -194,6 +194,7 @@ gemma-e2e run start --prompt "buy a coffee" --title Coffee
 gemma-e2e run list                       # the most recent runs
 gemma-e2e run get <runId>                # one run, its cases and steps
 gemma-e2e run watch <runId>              # follow a run already in flight
+gemma-e2e run cancel <runId>             # stop a run that is waiting or under way
 
 gemma-e2e models                         # models the LLM endpoint serves
 gemma-e2e device                         # emulator status
