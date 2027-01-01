@@ -90,11 +90,81 @@ describe("dumpUi", () => {
   });
 });
 
+describe("dumpUi when uiautomator cannot dump", () => {
+  // What uiautomator does on a screen that never goes idle: an error on
+  // stderr, and exit code 0.
+  const NOT_IDLE: CommandResult = {
+    exitCode: 0,
+    stdout: "",
+    stderr: "ERROR: could not get idle state.",
+  };
+  const isRead = (argv: string[]) => argv.includes("cat");
+
+  test("fails instead of reading the file an earlier dump left behind", async () => {
+    const { calls, run } = recorder([NOT_IDLE, NOT_IDLE, LOGIN_SCREEN_XML]);
+
+    await expect(new AdbClient({ run }).dumpUi()).rejects.toThrow(/could not get idle state/);
+    expect(calls.some(isRead)).toBe(false);
+  });
+
+  test("tries again, since an animation usually ends", async () => {
+    const { run } = recorder([
+      NOT_IDLE,
+      "UI hierchary dumped to: /sdcard/window_dump.xml",
+      LOGIN_SCREEN_XML,
+    ]);
+
+    const tree = await new AdbClient({ run }).dumpUi();
+
+    expect(tree.className).toBe("android.widget.FrameLayout");
+  });
+});
+
 describe("input commands", () => {
   test("typeText escapes spaces as %s", async () => {
     const { calls, run } = recorder();
     await new AdbClient({ run }).typeText("hello world");
     expect(calls[0]?.at(-1)).toBe("hello%sworld");
+  });
+
+  test("typeText presses Enter for a line break, so no text reaches the device's shell as a command", async () => {
+    const { calls, run } = recorder();
+    await new AdbClient({ run }).typeText("first\nreboot\r\n");
+    expect(calls.map((c) => c.slice(3).join(" "))).toEqual([
+      "text first",
+      "keyevent KEYCODE_ENTER",
+      "text reboot",
+      "keyevent KEYCODE_ENTER",
+    ]);
+  });
+
+  test("typeText keeps a literal %s from turning into a space", async () => {
+    const { calls, run } = recorder();
+    await new AdbClient({ run }).typeText("50%sale");
+    expect(calls.map((c) => c.at(-1))).toEqual(["50%", "sale"]);
+  });
+
+  test("typeText pastes text the device has no keys for", async () => {
+    const { calls, run } = recorder();
+    const clipboard: string[] = [];
+    const adb = new AdbClient({
+      run,
+      setClipboard: async (text) => {
+        clipboard.push(text);
+      },
+      clipboardSettleMs: 0,
+    });
+
+    await adb.typeText("東京 タワー");
+
+    expect(clipboard).toEqual(["東京 タワー"]);
+    expect(calls.map((c) => c.slice(1).join(" "))).toEqual(["shell input keyevent KEYCODE_PASTE"]);
+  });
+
+  test("typeText says what is missing when such text cannot be pasted", async () => {
+    const { calls, run } = recorder();
+    await expect(new AdbClient({ run }).typeText("東京")).rejects.toThrow(/-grpc/);
+    expect(calls).toEqual([]);
   });
 
   test("keyevent maps names to Android keycodes", async () => {
@@ -120,6 +190,12 @@ describe("input commands", () => {
       "600",
       "300",
     ]);
+  });
+
+  test("swipe stays on the screen of a device smaller than the default", async () => {
+    const { calls, run } = recorder(["    init=720x1280 320dpi cur=720x1280 app=720x1232\n"]);
+    await new AdbClient({ run }).swipe("up");
+    expect(calls[1]?.slice(4)).toEqual(["360", "896", "360", "384", "300"]);
   });
 
   test("swipe left travels right-to-left", async () => {
@@ -214,9 +290,11 @@ describe("app lifecycle", () => {
 });
 
 describe("screenSize", () => {
-  test("parses wm size output", async () => {
-    const { run } = recorder(["Physical size: 1080x2400\n"]);
-    expect(await new AdbClient({ run }).screenSize()).toEqual({ width: 1080, height: 2400 });
+  test("reads the size in the current rotation, not the panel's own", async () => {
+    const { run } = recorder([
+      "    init=720x1280 320dpi cur=1280x720 app=1280x672 rng=720x672-1280x1232\n",
+    ]);
+    expect(await new AdbClient({ run }).screenSize()).toEqual({ width: 1280, height: 720 });
   });
 
   test("falls back to a default when the output is unrecognised", async () => {

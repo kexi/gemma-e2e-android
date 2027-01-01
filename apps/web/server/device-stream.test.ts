@@ -1,7 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { join } from "node:path";
+import * as grpc from "@grpc/grpc-js";
+import * as protoLoader from "@grpc/proto-loader";
 import {
   CLOSE_UPSTREAM_FAILED,
   type DeviceFrame,
+  EmulatorClient,
   type FrameStream,
   relayFrames,
 } from "./device-stream.ts";
@@ -151,5 +155,46 @@ describe("relayFrames", () => {
 
     expect(out.closes).toHaveLength(1);
     expect(out.closes[0]?.code).toBeUndefined();
+  });
+});
+
+describe("EmulatorClient.setClipboard", () => {
+  test("sends the text intact over the bridge", async () => {
+    const loaded = grpc.loadPackageDefinition(
+      protoLoader.loadSync(join(import.meta.dir, "proto", "emulator_controller.proto"), {
+        keepCase: true,
+      }),
+    ) as unknown as {
+      android: {
+        emulation: { control: { EmulatorController: { service: grpc.ServiceDefinition } } };
+      };
+    };
+    const received: string[] = [];
+    const server = new grpc.Server();
+    server.addService(loaded.android.emulation.control.EmulatorController.service, {
+      setClipboard: (
+        call: { request: { text: string } },
+        callback: (error: null, reply: Record<string, never>) => void,
+      ) => {
+        received.push(call.request.text);
+        callback(null, {});
+      },
+    });
+    const port = await new Promise<number>((resolve, reject) => {
+      server.bindAsync("127.0.0.1:0", grpc.ServerCredentials.createInsecure(), (error, bound) => {
+        if (error !== null) reject(error);
+        else resolve(bound);
+      });
+    });
+    const client = new EmulatorClient(`127.0.0.1:${port}`);
+
+    try {
+      await client.setClipboard("東京 タワー");
+    } finally {
+      client.close();
+      server.forceShutdown();
+    }
+
+    expect(received).toEqual(["東京 タワー"]);
   });
 });

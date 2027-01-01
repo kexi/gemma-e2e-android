@@ -39,6 +39,13 @@ export interface AdbClientOptions {
   run?: CommandRunner | undefined;
   /** Binary-stdout seam, used by `screencap`; defaults alongside `run`. */
   runBinary?: BinaryCommandRunner | undefined;
+  /**
+   * Puts text on the device's clipboard, which is how text `input text` has no
+   * keys for (Japanese, emoji) is entered. Omitted, typing such text fails.
+   */
+  setClipboard?: ((text: string) => Promise<void>) | undefined;
+  /** How long the clipboard may take to reach the device; tests pass 0. */
+  clipboardSettleMs?: number | undefined;
   /** Defaults to a no-op, so importing the client never writes on its own. */
   logger?: Logger | undefined;
 }
@@ -67,6 +74,12 @@ export class AdbError extends Error {
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEVICE_UI_DUMP_PATH = "/sdcard/window_dump.xml";
+/**
+ * Two, because an animation often ends while the first attempt waits for it.
+ * Each failed attempt already costs uiautomator's own ten-second idle wait, so
+ * more would stall a run on a screen that never stops moving.
+ */
+const DUMP_ATTEMPTS = 2;
 
 const KEYCODES: Record<KeyName, string> = {
   back: "KEYCODE_BACK",
@@ -95,6 +108,18 @@ const DEFAULT_SCREEN = { width: 1080, height: 2400 };
 export function escapeInputText(text: string): string {
   return text.replace(/([\\()<>|;&*~"'`$\][?{}#])/g, "\\$1").replace(/ /g, "%s");
 }
+
+/** What the device's virtual keyboard has keys for. */
+const PRINTABLE_ASCII = /^[\x20-\x7e]*$/;
+
+/**
+ * The emulator answers before the clipboard has reached Android, and nothing
+ * reports the arrival, so the paste waits rather than inserting the old text.
+ */
+const CLIPBOARD_SETTLE_MS = 500;
+
+/** A `%` directly before an `s`, which `input text` would read as a space. */
+const LITERAL_PERCENT_S = /(?<=%)(?=s)/;
 
 /**
  * Pulls the activity out of a `dumpsys window` focus line. Both lines name a
@@ -203,6 +228,8 @@ export class AdbClient {
   readonly #timeoutMs: number;
   readonly #run: CommandRunner;
   readonly #runBinary: BinaryCommandRunner;
+  readonly #setClipboard: ((text: string) => Promise<void>) | undefined;
+  readonly #clipboardSettleMs: number;
   readonly #log: Logger;
 
   constructor(options: AdbClientOptions = {}) {
@@ -211,6 +238,8 @@ export class AdbClient {
     this.#timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.#run = options.run ?? defaultRunner;
     this.#runBinary = options.runBinary ?? defaultBinaryRunner;
+    this.#setClipboard = options.setClipboard;
+    this.#clipboardSettleMs = options.clipboardSettleMs ?? CLIPBOARD_SETTLE_MS;
     this.#log = options.logger ?? noopLogger;
   }
 
@@ -271,8 +300,26 @@ export class AdbClient {
   }
 
   async dumpUiXml(): Promise<string> {
-    await this.exec(["shell", "uiautomator", "dump", DEVICE_UI_DUMP_PATH]);
-    return await this.exec(["shell", "cat", DEVICE_UI_DUMP_PATH]);
+    const argv = this.buildArgv(["shell", "uiautomator", "dump", DEVICE_UI_DUMP_PATH]);
+
+    for (let attempt = 1; ; attempt++) {
+      const result = await this.#run(argv, { timeoutMs: this.#timeoutMs });
+
+      // The exit code alone cannot be trusted: uiautomator exits 0 even when a
+      // screen that never goes idle stopped it from dumping, and the file is
+      // then still the one from an earlier step. Reading it would hand the
+      // model a screen that is no longer there, so only the line printed after
+      // a completed write counts.
+      const isWritten = result.exitCode === 0 && result.stdout.includes("dumped to:");
+      if (isWritten) {
+        return await this.exec(["shell", "cat", DEVICE_UI_DUMP_PATH]);
+      }
+
+      const isLastAttempt = attempt === DUMP_ATTEMPTS;
+      if (isLastAttempt) {
+        throw this.#fail(argv, result);
+      }
+    }
   }
 
   /**
@@ -326,9 +373,11 @@ export class AdbClient {
 
   async swipe(
     direction: SwipeDirection,
-    screen: { width: number; height: number } = DEFAULT_SCREEN,
+    given?: { width: number; height: number },
     durationMs = 300,
   ): Promise<void> {
+    // Asked on every swipe rather than cached: a rotation swaps the two.
+    const screen = given ?? (await this.screenSize());
     const vector = SWIPE_VECTORS[direction];
     await this.exec([
       "shell",
@@ -342,8 +391,62 @@ export class AdbClient {
     ]);
   }
 
+  /**
+   * Types into whatever holds focus.
+   *
+   * A line break is pressed as Enter, never sent inside the text: `adb shell`
+   * hands its arguments to a shell on the device, which would run everything
+   * after the break as a command of its own.
+   */
   async typeText(text: string): Promise<void> {
-    await this.exec(["shell", "input", "text", escapeInputText(text)]);
+    const lines = text.split(/\r\n|\r|\n/);
+    for (const [index, line] of lines.entries()) {
+      const isAfterBreak = index > 0;
+      if (isAfterBreak) {
+        await this.keyevent("enter");
+      }
+
+      // An empty line has nothing to type; an entirely empty text still goes
+      // through, so the device reports it as the mistake it is.
+      const isBlankLine = line === "" && lines.length > 1;
+      if (!isBlankLine) {
+        await this.#typeLine(line);
+      }
+    }
+  }
+
+  async #typeLine(line: string): Promise<void> {
+    const isTypable = PRINTABLE_ASCII.test(line);
+    if (!isTypable) {
+      await this.#pasteLine(line);
+      return;
+    }
+
+    // Sent in pieces that split each "%s", since the device offers no escape
+    // for it: "50%sale" would otherwise arrive as "50 ale".
+    for (const piece of line.split(LITERAL_PERCENT_S)) {
+      await this.exec(["shell", "input", "text", escapeInputText(piece)]);
+    }
+  }
+
+  /**
+   * Enters text through the clipboard.
+   *
+   * *Why not an input method such as ADBKeyBoard:* it has to be installed and
+   * selected on every device, and this project puts no code there.
+   */
+  async #pasteLine(line: string): Promise<void> {
+    const setClipboard = this.#setClipboard;
+    if (setClipboard === undefined) {
+      throw new Error(
+        `cannot type ${JSON.stringify(line)}: adb has no keys for it, and entering it ` +
+          "through the clipboard needs an emulator started with -grpc",
+      );
+    }
+
+    await setClipboard(line);
+    await Bun.sleep(this.#clipboardSettleMs);
+    await this.exec(["shell", "input", "keyevent", "KEYCODE_PASTE"]);
   }
 
   async keyevent(key: KeyName): Promise<void> {
@@ -401,10 +504,17 @@ export class AdbClient {
     await this.exec(["shell", "am", "force-stop", pkg]);
   }
 
-  /** Screen size in pixels, for turning fractional swipe vectors into coordinates. */
+  /**
+   * Screen size in pixels, for turning fractional swipe vectors into coordinates.
+   *
+   * `cur=` in `dumpsys window displays` rather than `wm size`: input
+   * coordinates follow the current rotation, and `wm size` keeps reporting the
+   * portrait size on a device held sideways. `cur` also reflects a size
+   * override, which `wm size` prints on a second line.
+   */
   async screenSize(): Promise<{ width: number; height: number }> {
-    const stdout = await this.exec(["shell", "wm", "size"]);
-    const match = /(\d+)x(\d+)/.exec(stdout);
+    const stdout = await this.exec(["shell", "dumpsys", "window", "displays"]);
+    const match = /\bcur=(\d+)x(\d+)/.exec(stdout);
     if (!match) {
       return DEFAULT_SCREEN;
     }

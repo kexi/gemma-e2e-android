@@ -202,8 +202,10 @@ The **Device** page shows the emulator screen live, and a run in progress
 embeds the same view next to its step timeline so you can watch the agent act.
 Frames come off the emulator's gRPC bridge, so the emulator has to be started
 with it — `just launch-emu` passes `-grpc 8554` for exactly this reason. An emulator
-booted without that flag still serves adb and runs scenarios; only the live
-view goes dark, and the page says so.
+booted without that flag still serves adb and runs scenarios, but the live view
+goes dark, and the page says so. The agent also cannot type text outside ASCII,
+such as Japanese: adb has no keys for it, so it is pasted through the same
+bridge. On a physical device such text cannot be typed at all.
 
 Frames are delivered only when the screen changes, so a still device shows a
 static image rather than a stalled one. The view is read-only. If it will not
