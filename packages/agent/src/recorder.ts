@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { mkdir } from "node:fs/promises";
+import { mkdir, stat } from "node:fs/promises";
 import { errorFields, type Logger, noopLogger } from "@gemma-e2e/logger";
 
 /**
@@ -209,6 +209,7 @@ export class ScrcpyRecorder implements Recorder {
         const own = isDelegated ? new Set<string>() : await this.#ownPids(preexisting);
         await this.#endCapture(own);
         await this.#awaitExit(child, path);
+        await assertRecorded(path);
       },
     };
   }
@@ -233,6 +234,25 @@ export class ScrcpyRecorder implements Recorder {
     } finally {
       clearTimeout(timer);
     }
+  }
+}
+
+/**
+ * Rejects a recording that left no footage, as when scrcpy could not reach the
+ * device and quit at once.
+ *
+ * Why not go by scrcpy's exit code: ending the capture on the device is how a
+ * good recording is stopped here, and scrcpy may report that as a lost
+ * connection. The file is what the caller is about to hand to a player.
+ */
+async function assertRecorded(path: string): Promise<void> {
+  const size = await stat(path).then(
+    (file) => file.size,
+    () => 0,
+  );
+  const isEmpty = size === 0;
+  if (isEmpty) {
+    throw new RecorderError(`scrcpy recorded nothing: ${path}`);
   }
 }
 

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -27,12 +28,15 @@ function capture() {
 
 describe("ScrcpyRecorder", () => {
   /** Records the argv each start used and hands back a controllable process. */
-  function spy() {
+  function spy({ writesFile = true } = {}) {
     const commands: string[][] = [];
     const processes: FakeProcess[] = [];
     const stops: number[] = [];
     const spawn: SpawnFn = (argv) => {
       commands.push([...argv]);
+      if (writesFile) {
+        writeFileSync(argv.at(-1) as string, "footage");
+      }
       const child = new FakeProcess();
       processes.push(child);
       return child;
@@ -142,6 +146,16 @@ describe("ScrcpyRecorder", () => {
     // Killed so it cannot hold the device for the next case.
     expect(s.processes[0]?.signals).toEqual(["SIGKILL"]);
   }, 20_000);
+
+  test("reports a failure rather than a path when scrcpy quit without recording", async () => {
+    const s = spy({ writesFile: false });
+    const recorder = new ScrcpyRecorder({ videoDir, spawn: s.spawn, stopServer: s.stopServer });
+
+    const recording = await recorder.start({ runId: "run-1", caseId: "logs-in" });
+    s.processes[0]?.die();
+
+    await expect(recording.stop()).rejects.toThrow(/recorded nothing/);
+  });
 
   test("logs record.started with the destination path", async () => {
     const s = spy();
