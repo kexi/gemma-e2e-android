@@ -167,6 +167,15 @@ export function createRun(body: CreateRunRequest): Promise<{ runId: string }> {
   });
 }
 
+/** Asks for a run to stop; its `run_finished` event says when it has. */
+export function cancelRun(id: string): Promise<{ runId: string }> {
+  return json(`/api/runs/${encodeURIComponent(id)}/cancel`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{}",
+  });
+}
+
 /**
  * Starts one run per scenario id, in the order given.
  *
