@@ -7,8 +7,8 @@
  * every element would be filtered out as off-screen. Only a real browser can
  * say whether the collector finds the page at all.
  *
- * Opt-in and manual -- CI has no Chrome, and a unit suite that needed one
- * would stop being runnable on a laptop with nothing attached.
+ * Kept out of the unit suite, which has to run on a laptop with nothing
+ * attached. CI runs it in a job of its own; by hand:
  *
  *   just launch-example-web    # the app under test, on :5174
  *   just launch-chrome         # Chrome with --remote-debugging-port=9222
@@ -90,6 +90,22 @@ try {
   console.log(`screencast frames: ${frames}`);
   if (frames === 0) {
     throw new Error("the screencast delivered no frames");
+  }
+
+  // A dialog stops the page until something answers it, which only a real
+  // browser does. Last, because it leaves the example app.
+  const dialogPage = "<button onclick=\"this.textContent = confirm('Delete it?')\">Delete</button>";
+  await cdp.navigate(session, `data:text/html,${encodeURIComponent(dialogPage)}`);
+  const button = serializeForLlm(await cdp.dumpUi(session)).refs.get(0);
+  if (button === undefined) {
+    throw new Error("the dialog page offered no button");
+  }
+  await cdp.tap(session, button.center.x, button.center.y);
+  const answered = serializeForLlm(await cdp.dumpUi(session));
+  show("after a confirm()", answered);
+  const wasAccepted = answered.text.includes("Delete it?") && answered.text.includes('"true"');
+  if (!wasAccepted) {
+    throw new Error("the confirm() was not accepted and reported");
   }
 
   console.log("\nOK: the walker found the page, the actions drove it, and frames arrive.");

@@ -152,9 +152,9 @@ check-pins:
 lint-knowledge:
     ./scripts/lint-knowledge.sh
 
-# Every gate a change has to clear, run locally. A superset of CI: it adds the
-# typecheck, tests and action-pin check that CI does not have jobs for yet, so a
-# green `just check-all` implies a green CI but not the reverse.
+# The gates to clear before pushing. CI also evaluates the flake, builds both web
+# apps, validates the scenario files and runs `check-cdp`; this adds the
+# action-pin check, which CI has no job for.
 check-all: lint-code check-format check-types run-tests scan-secrets check-pins lint-knowledge
 
 # Create the development AVD (AVDs live in ~/.android/avd, outside nix; this recipe is the reproducible part).
@@ -204,8 +204,8 @@ launch-chrome:
     exec "$chrome" --remote-debugging-port="${CHROME_PORT:-9222}" --user-data-dir="$profile" --no-first-run
 
 # Drive the example web app through the real CdpClient and print what the model
-# would see. Needs `just launch-example-web` and `just launch-chrome` running; deliberately
-# outside `just check-all`, since CI has no browser. This is the only thing that
+# would see. Needs `just launch-example-web` and `just launch-chrome` running, so it
+# stays outside `just check-all`; CI starts both itself. This is the only thing that
 # exercises the DOM collector -- it runs inside the page, so no unit test reaches
 # it, and happy-dom cannot stand in (it has no layout, so every rect is zero).
 check-cdp:
