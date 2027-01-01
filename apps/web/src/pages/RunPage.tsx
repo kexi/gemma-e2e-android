@@ -269,7 +269,10 @@ export function RunPage() {
     source.addEventListener("step_recorded", handle);
     source.addEventListener("case_finished", handle);
     source.addEventListener("run_finished", handle);
-    source.onerror = () => source.close();
+    // No `onerror` handler: EventSource reconnects by itself after a dropped
+    // connection, and the server replays the whole timeline to whoever attaches,
+    // which the keyed upserts above absorb. Closing here would freeze the page
+    // on the first network blip.
 
     return () => {
       cancelled = true;

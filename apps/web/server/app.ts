@@ -130,6 +130,18 @@ export function movesTheHistory(event: RunEvent): boolean {
 // built with createBunWebSocket(), which is deprecated in favour of this.
 export { websocket };
 
+/**
+ * What the entrypoint hands to `Bun.serve`.
+ *
+ * `idleTimeout: 0` because Bun otherwise closes any connection that has carried
+ * nothing for ten seconds, and a run's event stream is silent for longer than
+ * that as a matter of course: one model decision can take a minute, and a
+ * queued run says nothing until a device frees up.
+ */
+export function serverOptions(port: number, app: ReturnType<typeof createApp>) {
+  return { port, fetch: app.fetch, websocket, idleTimeout: 0 };
+}
+
 export function createApp(deps: AppDeps) {
   const bus = deps.bus ?? new RunEventBus();
   const log = deps.logger ?? noopLogger;

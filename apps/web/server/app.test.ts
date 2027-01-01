@@ -8,6 +8,7 @@ import type { RunEvent } from "@gemma-e2e/agent";
 import { RunEventBus } from "./bus.ts";
 import {
   createApp,
+  serverOptions,
   type DeviceSource,
   movesTheHistory,
   type StartRunInput,
@@ -1538,5 +1539,13 @@ describe("GET /api/device", () => {
     const res = await withDevices({}).request("/api/device/platforms");
 
     expect(res.status).toBe(404);
+  });
+});
+
+describe("serverOptions", () => {
+  test("never lets Bun drop a silent connection, which a run's event stream often is", () => {
+    // Bun's default closes a stream after ten quiet seconds; a model decision
+    // or a wait in the queue is routinely longer.
+    expect(serverOptions(0, harness()).idleTimeout).toBe(0);
   });
 });
