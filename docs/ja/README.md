@@ -216,6 +216,13 @@ gemma-e2e device                         # エミュレータの状態
 gemma-e2e run start checkout --watch || exit $?
 ```
 
+`--junit=FILE` を付けると、結果を JUnit XML でも書き出します。多くの CI でテスト
+レポートとして表示できます。
+
+```sh
+gemma-e2e run start checkout --watch --junit=report.xml
+```
+
 クロスコンパイルの対象は macOS(arm64 / x64)、Linux(x64 / arm64)、Windows(x64)
 です。Alpine などの musl ターゲットはまだビルドしていません。
 

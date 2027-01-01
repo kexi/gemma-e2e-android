@@ -218,6 +218,13 @@ Exit status makes the CLI usable as a CI gate directly:
 gemma-e2e run start checkout --watch || exit $?
 ```
 
+`--junit=FILE` also writes the result as JUnit XML, which most CI systems show as
+a test report:
+
+```sh
+gemma-e2e run start checkout --watch --junit=report.xml
+```
+
 Cross-compilation covers macOS (arm64/x64), Linux (x64/arm64), and Windows
 (x64). musl targets such as Alpine are not built yet.
 
