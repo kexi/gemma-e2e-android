@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { Action } from "@gemma-e2e/core";
 import { PersonaReviewSchema } from "@gemma-e2e/core";
 import { createLogger, type LogEvent } from "@gemma-e2e/logger";
-import { runScenario, type RunEvent } from "./run.ts";
+import { CANCELLED_REASON, runScenario, type RunEvent } from "./run.ts";
 import type { Driver } from "./driver.ts";
 import type { Recorder } from "./recorder.ts";
 import { WebDriver } from "./drivers/web.ts";
@@ -1344,6 +1344,98 @@ describe("structured logging", () => {
     const h = harness([FINISH_PASSED]);
 
     const result = await runScenario(scenario(), h.deps);
+
+    expect(result.status).toBe("passed");
+  });
+});
+
+describe("cancelling a run", () => {
+  const twoCases = scenario({
+    cases: [testCase({ id: "first" }), testCase({ id: "second" })],
+  });
+
+  test("lets go of a decision under way, and starts no further case", async () => {
+    const h = harness([FINISH_PASSED]);
+    const abort = new AbortController();
+
+    const result = await runScenario(twoCases, {
+      ...h.deps,
+      signal: abort.signal,
+      llm: () => ({
+        decide: () => {
+          queueMicrotask(() => abort.abort());
+          return new Promise((_, reject) => {
+            abort.signal.addEventListener("abort", () => reject(new Error("socket closed")));
+          });
+        },
+      }),
+    });
+
+    expect(result).toMatchObject({ status: "error", reason: CANCELLED_REASON });
+    expect(result.cases.map((one) => one.caseId)).toEqual(["first"]);
+    expect(h.store.case("run-1", "first")).toMatchObject({
+      status: "error",
+      verdictReason: CANCELLED_REASON,
+    });
+    expect(h.store.runs.get("run-1")?.cases.map((one) => one.caseId)).toEqual(["first"]);
+    expect(h.events.at(-1)).toMatchObject({ type: "run_finished", reason: CANCELLED_REASON });
+  });
+
+  test("cuts a wait short", async () => {
+    const h = harness([{ type: "wait", ms: 60_000 }]);
+    const abort = new AbortController();
+
+    const result = await runScenario(scenario(), {
+      ...h.deps,
+      signal: abort.signal,
+      sleep: () => {
+        queueMicrotask(() => abort.abort());
+        return new Promise(() => {});
+      },
+    });
+
+    expect(result.reason).toBe(CANCELLED_REASON);
+  });
+
+  test("still finishes the recording and closes the session", async () => {
+    const recorder = new FakeRecorder();
+    const h = harness([FINISH_PASSED], undefined, recorder);
+    const abort = new AbortController();
+    abort.abort();
+
+    // Cancelled before the first case, so there is nothing to record or close.
+    const before = await runScenario(twoCases, { ...h.deps, signal: abort.signal });
+    expect(before).toMatchObject({ status: "error", cases: [] });
+
+    const during = new AbortController();
+    const result = await runScenario(scenario(), {
+      ...h.deps,
+      runId: "run-2",
+      signal: during.signal,
+      llm: () => ({
+        decide: async () => {
+          during.abort();
+          return { type: "tap", ref: 1 };
+        },
+      }),
+    });
+
+    expect(result.cases[0]?.videoPath).not.toBeNull();
+  });
+
+  test("keeps a verdict that was already in when the cancellation arrived", async () => {
+    const h = harness([FINISH_PASSED]);
+    const abort = new AbortController();
+
+    const result = await runScenario(scenario(), {
+      ...h.deps,
+      signal: abort.signal,
+      onEvent: (event) => {
+        if (event.type === "case_finished") {
+          abort.abort();
+        }
+      },
+    });
 
     expect(result.status).toBe("passed");
   });

@@ -23,7 +23,7 @@ export type {
   ToolRequest,
 } from "./llm.ts";
 
-export { RefResolutionError, runScenario } from "./run.ts";
+export { CANCELLED_REASON, RefResolutionError, runScenario } from "./run.ts";
 export {
   PERSONA_REVIEW_SYSTEM_PROMPT,
   createPersonaReviewer,
