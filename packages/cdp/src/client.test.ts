@@ -80,6 +80,11 @@ class FakeChrome implements SocketLike {
     });
   }
 
+  /** Pushes any other event, as the page's own session would report it. */
+  announce(method: string, params: Record<string, unknown>, sessionId: string): void {
+    this.#deliver({ method, params, sessionId });
+  }
+
   announceLifecycle(name: string, sessionId: string): void {
     this.#deliver({ method: "Page.lifecycleEvent", params: { name }, sessionId });
   }
@@ -196,6 +201,26 @@ describe("connecting", () => {
     await expect(cdp.openSession()).rejects.toThrow(/ECONNREFUSED/);
 
     expect((await cdp.openSession()).sessionId).toBe("S1");
+  });
+
+  test("reconnects after the browser restarted", async () => {
+    const before = new FakeChrome();
+    const after = new FakeChrome();
+    const sockets = [before, after];
+    const cdp = new CdpClient({
+      endpoint: "http://127.0.0.1:9222",
+      fetch: (async () =>
+        new Response(
+          JSON.stringify({ webSocketDebuggerUrl: "ws://127.0.0.1:9222/devtools/browser/x" }),
+        )) as unknown as typeof globalThis.fetch,
+      connection: { socket: () => sockets.shift() as FakeChrome },
+    });
+    await openSession(before, cdp);
+
+    before.dropConnection();
+
+    expect((await openSession(after, cdp)).sessionId).toBe("S1");
+    expect(after.ofMethod("Target.createTarget")).toHaveLength(1);
   });
 
   test("refuses an endpoint that answers without a debugger url", async () => {
@@ -527,6 +552,50 @@ describe("input", () => {
     });
     await Bun.sleep(20);
 
+    expect(settled).toBe(false);
+
+    chrome.announceLifecycle("networkIdle", session.sessionId);
+    await Bun.sleep(10);
+    expect(settled).toBe(true);
+  });
+
+  test.each([
+    ["a step within a single-page app", "Page.navigatedWithinDocument", { frameId: "T1" }],
+    [
+      "a page restored from the back/forward cache",
+      "Page.frameNavigated",
+      { frame: { id: "T1" }, type: "BackForwardCacheRestore" },
+    ],
+  ])(
+    "back is over at once for %s, which never announces networkIdle",
+    async (_, method, params) => {
+      const chrome = new FakeChrome();
+      const cdp = client(chrome);
+      const session = await openSession(chrome, cdp);
+      chrome.results["Runtime.evaluate"] = { result: { value: true } };
+
+      const pressed = cdp.keyevent(session, "back");
+      await Bun.sleep(10);
+      chrome.announce(method, params, session.sessionId);
+
+      // Resolving well inside the navigation timeout is the assertion.
+      await pressed;
+    },
+  );
+
+  test("back ignores a frame inside the page moving", async () => {
+    const chrome = new FakeChrome();
+    const cdp = client(chrome);
+    const session = await openSession(chrome, cdp);
+    chrome.results["Runtime.evaluate"] = { result: { value: true } };
+
+    let settled = false;
+    void cdp.keyevent(session, "back").then(() => {
+      settled = true;
+    });
+    await Bun.sleep(10);
+    chrome.announce("Page.navigatedWithinDocument", { frameId: "an-iframe" }, session.sessionId);
+    await Bun.sleep(10);
     expect(settled).toBe(false);
 
     chrome.announceLifecycle("networkIdle", session.sessionId);
