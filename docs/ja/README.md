@@ -184,6 +184,7 @@ just build-cli-dist   # macOS・Linux・Windows 向けにクロスコンパイ�
 ```sh
 gemma-e2e scenario list                  # サーバが把握しているすべてのシナリオ
 gemma-e2e scenario get login             # 1 つのシナリオとそのケース
+gemma-e2e scenario validate scenarios/*.yaml  # ファイルを検証（サーバー不要）
 gemma-e2e scenario apply scenarios/*.yaml  # YAML から作成または更新
 gemma-e2e scenario delete login
 
