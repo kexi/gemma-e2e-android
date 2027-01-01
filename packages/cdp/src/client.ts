@@ -159,6 +159,15 @@ export class CdpClient {
 
     const connection = await CdpConnection.open(webSocketDebuggerUrl, this.#connectionOptions);
     this.#connection = connection;
+    // Forgotten as soon as it dies, so the next caller reconnects. Kept, it
+    // would fail every command until this process restarted, however long the
+    // browser had been back up.
+    connection.onClosed(() => {
+      const isCurrent = this.#connection === connection;
+      if (isCurrent) {
+        this.#forgetConnection();
+      }
+    });
     return connection;
   }
 
@@ -560,7 +569,13 @@ export class CdpClient {
 
   /** Drops the socket. Sessions opened on it are gone with it. */
   close(): void {
-    this.#connection?.close();
+    const connection = this.#connection;
+    this.#forgetConnection();
+    connection?.close();
+  }
+
+  /** Every session lived on the connection, so its registrations go too. */
+  #forgetConnection(): void {
     this.#connection = null;
     this.#frameSubscribers.clear();
     this.#frameUnsubscribers.clear();

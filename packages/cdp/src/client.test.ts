@@ -198,6 +198,26 @@ describe("connecting", () => {
     expect((await cdp.openSession()).sessionId).toBe("S1");
   });
 
+  test("reconnects after the browser restarted", async () => {
+    const before = new FakeChrome();
+    const after = new FakeChrome();
+    const sockets = [before, after];
+    const cdp = new CdpClient({
+      endpoint: "http://127.0.0.1:9222",
+      fetch: (async () =>
+        new Response(
+          JSON.stringify({ webSocketDebuggerUrl: "ws://127.0.0.1:9222/devtools/browser/x" }),
+        )) as unknown as typeof globalThis.fetch,
+      connection: { socket: () => sockets.shift() as FakeChrome },
+    });
+    await openSession(before, cdp);
+
+    before.dropConnection();
+
+    expect((await openSession(after, cdp)).sessionId).toBe("S1");
+    expect(after.ofMethod("Target.createTarget")).toHaveLength(1);
+  });
+
   test("refuses an endpoint that answers without a debugger url", async () => {
     const cdp = new CdpClient({
       endpoint: "http://127.0.0.1:9222",
