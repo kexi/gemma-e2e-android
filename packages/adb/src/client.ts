@@ -39,6 +39,13 @@ export interface AdbClientOptions {
   run?: CommandRunner | undefined;
   /** Binary-stdout seam, used by `screencap`; defaults alongside `run`. */
   runBinary?: BinaryCommandRunner | undefined;
+  /**
+   * Puts text on the device's clipboard, which is how text `input text` has no
+   * keys for (Japanese, emoji) is entered. Omitted, typing such text fails.
+   */
+  setClipboard?: ((text: string) => Promise<void>) | undefined;
+  /** How long the clipboard may take to reach the device; tests pass 0. */
+  clipboardSettleMs?: number | undefined;
   /** Defaults to a no-op, so importing the client never writes on its own. */
   logger?: Logger | undefined;
 }
@@ -101,6 +108,15 @@ const DEFAULT_SCREEN = { width: 1080, height: 2400 };
 export function escapeInputText(text: string): string {
   return text.replace(/([\\()<>|;&*~"'`$\][?{}#])/g, "\\$1").replace(/ /g, "%s");
 }
+
+/** What the device's virtual keyboard has keys for. */
+const PRINTABLE_ASCII = /^[\x20-\x7e]*$/;
+
+/**
+ * The emulator answers before the clipboard has reached Android, and nothing
+ * reports the arrival, so the paste waits rather than inserting the old text.
+ */
+const CLIPBOARD_SETTLE_MS = 500;
 
 /** A `%` directly before an `s`, which `input text` would read as a space. */
 const LITERAL_PERCENT_S = /(?<=%)(?=s)/;
@@ -212,6 +228,8 @@ export class AdbClient {
   readonly #timeoutMs: number;
   readonly #run: CommandRunner;
   readonly #runBinary: BinaryCommandRunner;
+  readonly #setClipboard: ((text: string) => Promise<void>) | undefined;
+  readonly #clipboardSettleMs: number;
   readonly #log: Logger;
 
   constructor(options: AdbClientOptions = {}) {
@@ -220,6 +238,8 @@ export class AdbClient {
     this.#timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.#run = options.run ?? defaultRunner;
     this.#runBinary = options.runBinary ?? defaultBinaryRunner;
+    this.#setClipboard = options.setClipboard;
+    this.#clipboardSettleMs = options.clipboardSettleMs ?? CLIPBOARD_SETTLE_MS;
     this.#log = options.logger ?? noopLogger;
   }
 
@@ -396,11 +416,37 @@ export class AdbClient {
   }
 
   async #typeLine(line: string): Promise<void> {
+    const isTypable = PRINTABLE_ASCII.test(line);
+    if (!isTypable) {
+      await this.#pasteLine(line);
+      return;
+    }
+
     // Sent in pieces that split each "%s", since the device offers no escape
     // for it: "50%sale" would otherwise arrive as "50 ale".
     for (const piece of line.split(LITERAL_PERCENT_S)) {
       await this.exec(["shell", "input", "text", escapeInputText(piece)]);
     }
+  }
+
+  /**
+   * Enters text through the clipboard.
+   *
+   * *Why not an input method such as ADBKeyBoard:* it has to be installed and
+   * selected on every device, and this project puts no code there.
+   */
+  async #pasteLine(line: string): Promise<void> {
+    const setClipboard = this.#setClipboard;
+    if (setClipboard === undefined) {
+      throw new Error(
+        `cannot type ${JSON.stringify(line)}: adb has no keys for it, and entering it ` +
+          "through the clipboard needs an emulator started with -grpc",
+      );
+    }
+
+    await setClipboard(line);
+    await Bun.sleep(this.#clipboardSettleMs);
+    await this.exec(["shell", "input", "keyevent", "KEYCODE_PASTE"]);
   }
 
   async keyevent(key: KeyName): Promise<void> {

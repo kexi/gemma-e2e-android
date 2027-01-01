@@ -92,7 +92,23 @@ try {
 // Constructed once and shared: both hold only configuration, and a device or
 // model that is missing surfaces as a run with status=error rather than as a
 // startup crash, so the dashboard stays usable without hardware attached.
-const adb = new AdbClient({ serial: process.env["ANDROID_SERIAL"], logger });
+const androidSerial = process.env["ANDROID_SERIAL"];
+
+// grpc-js connects lazily, so an emulator that is absent (or started without
+// -grpc) costs nothing here and instead surfaces as a 503 on
+// /api/device/status, which the Device page renders as guidance.
+const emulatorGrpcTarget = process.env["EMULATOR_GRPC"] ?? DEFAULT_EMULATOR_GRPC_TARGET;
+const emulator = new EmulatorClient(emulatorGrpcTarget, { logger });
+
+// The gRPC bridge belongs to the emulator, so a physical device named by its
+// serial must not be typed into through it: the text would land on the
+// emulator's clipboard and the device would paste whatever it held before.
+const isPhysicalDevice = androidSerial !== undefined && !androidSerial.startsWith("emulator-");
+const adb = new AdbClient({
+  serial: androidSerial,
+  ...(isPhysicalDevice ? {} : { setClipboard: (text) => emulator.setClipboard(text) }),
+  logger,
+});
 
 // On unless explicitly switched off: a recording is the artifact that explains
 // a failure nobody watched live, so the useful default is to always have one.
@@ -100,7 +116,7 @@ const isRecording = process.env["RECORD_RUNS"] !== "0";
 // The same serial adb targets, so both halves follow one device when several
 // are attached.
 const recorder = isRecording
-  ? new ScrcpyRecorder({ videoDir: videosDir, serial: process.env["ANDROID_SERIAL"], logger })
+  ? new ScrcpyRecorder({ videoDir: videosDir, serial: androidSerial, logger })
   : undefined;
 // A factory rather than a client: the model is chosen per case, and one Genkit
 // instance underneath serves every model a run touches.
@@ -213,18 +229,12 @@ async function startRun({ runId, scenario, onEvent }: StartRunInput): Promise<vo
 
 const isProduction = await Bun.file(join(clientDir, "index.html")).exists();
 
-// Constructed unconditionally: grpc-js connects lazily, so an emulator that is
-// absent (or started without -grpc) costs nothing here and instead surfaces as
-// a 503 on /api/device/status, which the Device page renders as guidance. The
-// CDP source behaves the same way, for the same reason.
-const emulatorGrpcTarget = process.env["EMULATOR_GRPC"] ?? DEFAULT_EMULATOR_GRPC_TARGET;
-
 // Both are attached, and the page picks. Neither costs anything until it is
 // asked for -- grpc-js connects lazily and the browser page opens on first
 // use -- so making this a choice at startup would only mean a run on one
 // platform could not be watched while the server was configured for the other.
 const devices = {
-  android: new EmulatorClient(emulatorGrpcTarget, { logger }),
+  android: emulator,
   web: new CdpDeviceSource(cdp, {
     ...(process.env["LIVE_VIEW_URL"] === undefined ? {} : { url: process.env["LIVE_VIEW_URL"] }),
     viewport: CHROME_VIEWPORT,

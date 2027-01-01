@@ -165,8 +165,8 @@ create-avd:
 # -grpc 8554 exposes the EmulatorController service the dashboard's Device page
 # streams frames from. It binds to localhost only and, without -grpc-use-token
 # or -grpc-use-jwt, takes no authentication -- acceptable because the port never
-# leaves the machine. Nothing else in the repo depends on it, so dropping the
-# flag only costs the live view.
+# leaves the machine. The agent also types non-ASCII text through it, so dropping
+# the flag costs the live view and Japanese input.
 launch-emu:
     emulator -avd {{ avd_name }} -no-window -no-audio -no-boot-anim -grpc 8554
 

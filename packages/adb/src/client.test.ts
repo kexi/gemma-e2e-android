@@ -144,6 +144,29 @@ describe("input commands", () => {
     expect(calls.map((c) => c.at(-1))).toEqual(["50%", "sale"]);
   });
 
+  test("typeText pastes text the device has no keys for", async () => {
+    const { calls, run } = recorder();
+    const clipboard: string[] = [];
+    const adb = new AdbClient({
+      run,
+      setClipboard: async (text) => {
+        clipboard.push(text);
+      },
+      clipboardSettleMs: 0,
+    });
+
+    await adb.typeText("東京 タワー");
+
+    expect(clipboard).toEqual(["東京 タワー"]);
+    expect(calls.map((c) => c.slice(1).join(" "))).toEqual(["shell input keyevent KEYCODE_PASTE"]);
+  });
+
+  test("typeText says what is missing when such text cannot be pasted", async () => {
+    const { calls, run } = recorder();
+    await expect(new AdbClient({ run }).typeText("東京")).rejects.toThrow(/-grpc/);
+    expect(calls).toEqual([]);
+  });
+
   test("keyevent maps names to Android keycodes", async () => {
     const { calls, run } = recorder(["", "", ""]);
     const adb = new AdbClient({ run });

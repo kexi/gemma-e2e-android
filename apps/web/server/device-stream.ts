@@ -10,6 +10,9 @@ export const DEFAULT_EMULATOR_GRPC_TARGET = "localhost:8554";
 const DEFAULT_FRAME_WIDTH = 360;
 const DEFAULT_FRAME_HEIGHT = 800;
 
+/** The bridge is on this machine, so a slower answer means it is not coming. */
+const CLIPBOARD_DEADLINE_MS = 5000;
+
 /** Close codes the browser sees. 1011 is the WebSocket "internal error" code. */
 export const CLOSE_UPSTREAM_FAILED = 1011;
 
@@ -137,6 +140,11 @@ interface EmulatorControllerClient {
     request: Record<string, never>,
     callback: (error: Error | null, response?: RawStatus) => void,
   ): void;
+  setClipboard(
+    request: { text: string },
+    options: { deadline: number },
+    callback: (error: Error | null) => void,
+  ): void;
   streamScreenshot(request: { format: string; width: number; height: number }): FrameStream;
   close(): void;
 }
@@ -159,7 +167,7 @@ export interface DeviceStatus {
  *
  * The proto is loaded at runtime by @grpc/proto-loader rather than compiled to
  * TypeScript: codegen would add a build step to a workspace that is otherwise
- * buildless, and this file touches exactly two of the service's ~50 methods.
+ * buildless, and this file touches exactly three of the service's ~50 methods.
  */
 export class EmulatorClient {
   readonly #client: EmulatorControllerClient;
@@ -207,6 +215,24 @@ export class EmulatorClient {
           return;
         }
         resolve(toDeviceStatus(response));
+      });
+    });
+  }
+
+  /** Puts text on the device's clipboard, for input adb has no keys for. */
+  async setClipboard(text: string): Promise<void> {
+    await new Promise<void>((resolve, reject) => {
+      const deadline = Date.now() + CLIPBOARD_DEADLINE_MS;
+      this.#client.setClipboard({ text }, { deadline }, (error) => {
+        if (error !== null && error !== undefined) {
+          reject(
+            new Error(`cannot reach the emulator's clipboard over gRPC: ${error.message}`, {
+              cause: error,
+            }),
+          );
+          return;
+        }
+        resolve();
       });
     });
   }
