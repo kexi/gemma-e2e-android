@@ -9,8 +9,18 @@ export interface QueuedJob {
   onEvent: (event: RunEvent) => void;
 }
 
-/** Runs a job to completion. Injected so the queue itself needs no device. */
-export type ExecuteRun = (job: QueuedJob) => Promise<void>;
+/**
+ * Runs a job to completion. Injected so the queue itself needs no device.
+ * `signal` aborts when the job is cancelled while it runs.
+ */
+export type ExecuteRun = (job: QueuedJob, signal: AbortSignal) => Promise<void>;
+
+/**
+ * What a cancellation did: `removed` took the job out before it started, so
+ * nothing else will ever report on it, while `stopping` only asked the running
+ * one to end, which it still has to do.
+ */
+export type CancelOutcome = { kind: "removed"; job: QueuedJob } | { kind: "stopping" };
 
 export interface RunQueueOptions {
   execute: ExecuteRun;
@@ -56,6 +66,7 @@ export class RunQueue {
   readonly #execute: ExecuteRun;
   readonly #log: Logger;
   #activeRunId: string | null = null;
+  #activeAbort: AbortController | null = null;
   #draining = false;
 
   constructor(options: RunQueueOptions) {
@@ -93,26 +104,27 @@ export class RunQueue {
   }
 
   /**
-   * Drops a job that has not started. Returns false for the running one and
-   * for an id the queue never had.
+   * Cancels a job, whether it is waiting or running. Returns null for an id the
+   * queue does not hold, which a run that already finished is too.
    *
-   * Why the running job cannot be cancelled: `runScenario` has no cancellation
-   * seam -- no AbortSignal reaches `openDriver`, `llm.decide`, or `recordCase`
-   * -- so the only way to stop it would be to abandon it mid-step. That leaves
-   * the device in a state the next run cannot assume anything about: an app
-   * half-navigated, a recording still writing, a CDP target still attached.
-   * Refusing is honest; the caller waits, and the next job starts from a
-   * force-stopped app as usual.
+   * The running job keeps its place until it has ended: the next one must not
+   * start on a device the cancelled run is still being cleared off.
    */
-  cancel(runId: string): boolean {
-    const index = this.#pending.findIndex((job) => job.runId === runId);
-    const isPending = index !== -1;
-    if (!isPending) {
-      return false;
+  cancel(runId: string): CancelOutcome | null {
+    const isActive = this.#activeRunId === runId;
+    if (isActive) {
+      this.#activeAbort?.abort();
+      this.#log.info("queue.stopping", { runId });
+      return { kind: "stopping" };
     }
-    this.#pending.splice(index, 1);
+
+    const index = this.#pending.findIndex((job) => job.runId === runId);
+    const [job] = index === -1 ? [] : this.#pending.splice(index, 1);
+    if (job === undefined) {
+      return null;
+    }
     this.#log.info("queue.cancelled", { runId, depth: this.depth() });
-    return true;
+    return { kind: "removed", job };
   }
 
   async #drain(): Promise<void> {
@@ -130,9 +142,11 @@ export class RunQueue {
           return;
         }
 
+        const abort = new AbortController();
         this.#activeRunId = next.runId;
+        this.#activeAbort = abort;
         try {
-          await this.#execute(next);
+          await this.#execute(next, abort.signal);
         } catch (error) {
           // Swallowed on purpose: one run's crash must not strand the jobs
           // queued behind it, which are independent scenarios that have
@@ -147,6 +161,7 @@ export class RunQueue {
           });
         } finally {
           this.#activeRunId = null;
+          this.#activeAbort = null;
         }
       }
     } finally {

@@ -1578,6 +1578,38 @@ describe("GET /api/device", () => {
   });
 });
 
+describe("POST /api/runs/:id/cancel", () => {
+  const cancel = (id: string, cancelRun?: (runId: string) => Promise<boolean>) =>
+    createApp({ store, scenariosDir, startRun: async () => {}, cancelRun }).request(
+      `/api/runs/${id}/cancel`,
+      { method: "POST", headers: { "content-type": "application/json" }, body: "{}" },
+    );
+
+  test("passes the run on and answers once the request is taken", async () => {
+    store.add(run({ id: "run-1", status: "running" }));
+    const asked: string[] = [];
+
+    const res = await cancel("run-1", async (runId) => {
+      asked.push(runId);
+      return true;
+    });
+
+    expect(res.status).toBe(202);
+    expect(asked).toEqual(["run-1"]);
+  });
+
+  test("tells a finished run from one that never existed", async () => {
+    store.add(run({ id: "run-1", status: "passed" }));
+
+    expect((await cancel("run-1", async () => false)).status).toBe(409);
+    expect((await cancel("nope", async () => false)).status).toBe(404);
+  });
+
+  test("says so when this server cannot cancel", async () => {
+    expect((await cancel("run-1")).status).toBe(503);
+  });
+});
+
 describe("requests from other sites", () => {
   test.each(["text/plain", "application/x-www-form-urlencoded", undefined])(
     "refuses a body sent as %p, which another site's page can post unasked",

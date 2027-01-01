@@ -60,6 +60,9 @@ export interface StartRunInput {
  */
 export type StartRun = (input: StartRunInput) => Promise<void>;
 
+/** Cancels a queued or running run. False when it is neither. */
+export type CancelRun = (runId: string) => Promise<boolean>;
+
 /**
  * The emulator-facing half of the Device page. Optional so the dashboard still
  * boots with no emulator attached, and so tests can leave it out entirely.
@@ -73,6 +76,8 @@ export interface AppDeps {
   store: StoreReader;
   scenariosDir: string;
   startRun: StartRun;
+  /** Omitted, runs cannot be cancelled and the endpoint answers 503. */
+  cancelRun?: CancelRun | undefined;
   screenshotsDir?: string | undefined;
   /** Backs `/videos/*`; omitted, finished cases show no player. */
   videosDir?: string | undefined;
@@ -556,6 +561,27 @@ export function createApp(deps: AppDeps) {
       return c.json({ error: "no such run" }, 404);
     }
     return c.json({ run });
+  });
+
+  // Answers once the request is taken, not once the run has ended: an action
+  // already sent to the device finishes first. `run_finished` reports the end.
+  const cancelRun = deps.cancelRun;
+  app.post("/api/runs/:id/cancel", async (c) => {
+    if (cancelRun === undefined) {
+      return c.json({ error: "runs cannot be cancelled here" }, 503);
+    }
+
+    const runId = c.req.param("id");
+    const isKnown = (await deps.store.getRun(runId)) !== null;
+    if (!isKnown) {
+      return c.json({ error: "no such run" }, 404);
+    }
+
+    const isTaken = await cancelRun(runId);
+    if (!isTaken) {
+      return c.json({ error: "the run has already finished" }, 409);
+    }
+    return c.json({ runId }, 202);
   });
 
   app.get("/api/events", (c) => {
