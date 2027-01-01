@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { serializeForLlm } from "@gemma-e2e/core";
 import { CdpClient, type CdpSession } from "./client.ts";
 import { CdpError, type SocketLike } from "./connection.ts";
 
@@ -437,6 +438,98 @@ describe("reading the page", () => {
     chrome.results["Runtime.evaluate"] = { result: { value: "/checkout Kexi Coffee Shop" } };
 
     expect(await cdp.screenLabel(session)).toBe("/checkout Kexi Coffee Shop");
+  });
+});
+
+describe("dialogs", () => {
+  const open = async () => {
+    const chrome = pageChrome();
+    const cdp = client(chrome);
+    const session = await cdp.openSession();
+    const raise = async (params: Record<string, unknown>, sessionId = session.sessionId) => {
+      chrome.announce("Page.javascriptDialogOpening", params, sessionId);
+      await Bun.sleep(0);
+    };
+    return { chrome, cdp, session, raise };
+  };
+
+  const pageChrome = () => {
+    const chrome = new FakeChrome();
+    chrome.results["Target.createBrowserContext"] = { browserContextId: "ctx-1" };
+    chrome.results["Target.createTarget"] = { targetId: "target-1" };
+    chrome.results["Target.attachToTarget"] = { sessionId: "session-1" };
+    const button = {
+      tag: "button",
+      id: "",
+      label: "",
+      text: "Delete",
+      rect: { x: 0, y: 0, width: 80, height: 20 },
+      clickable: true,
+      editable: false,
+      disabled: false,
+      focused: false,
+      children: [],
+    };
+    chrome.results["Runtime.evaluate"] = {
+      result: { value: { elements: [button], roots: [0] } },
+    };
+    return chrome;
+  };
+
+  test("accepts a dialog, which would otherwise stop the page for good", async () => {
+    const { chrome, raise } = await open();
+
+    await raise({ type: "confirm", message: "Delete it?" });
+
+    expect(chrome.ofMethod("Page.handleJavaScriptDialog")).toEqual([
+      {
+        method: "Page.handleJavaScriptDialog",
+        params: { accept: true },
+        sessionId: "session-1",
+      },
+    ]);
+  });
+
+  test("answers a prompt with the text it offered", async () => {
+    const { chrome, raise } = await open();
+
+    await raise({ type: "prompt", message: "Name?", defaultPrompt: "Guest" });
+
+    expect(chrome.ofMethod("Page.handleJavaScriptDialog")[0]?.params).toEqual({
+      accept: true,
+      promptText: "Guest",
+    });
+  });
+
+  test("leaves another page's dialog to that page", async () => {
+    const { chrome, raise } = await open();
+
+    await raise({ type: "alert", message: "Not yours" }, "session-2");
+
+    expect(chrome.ofMethod("Page.handleJavaScriptDialog")).toHaveLength(0);
+  });
+
+  test("shows what the dialog said until the next action", async () => {
+    const { cdp, session, raise } = await open();
+
+    await raise({ type: "alert", message: "Wrong password" });
+    const first = serializeForLlm(await cdp.dumpUi(session)).text;
+    const second = serializeForLlm(await cdp.dumpUi(session)).text;
+    await cdp.tap(session, 10, 10);
+    const afterTap = serializeForLlm(await cdp.dumpUi(session)).text;
+
+    expect(first).toContain('dialog text="Wrong password"');
+    expect(second).toBe(first);
+    expect(afterTap).toBe('[0] button text="Delete"');
+  });
+
+  test("keeps the browser's own leave-page question out of the screen", async () => {
+    const { chrome, cdp, session, raise } = await open();
+
+    await raise({ type: "beforeunload", message: "" });
+
+    expect(chrome.ofMethod("Page.handleJavaScriptDialog")).toHaveLength(1);
+    expect(serializeForLlm(await cdp.dumpUi(session)).text).not.toContain("dialog");
   });
 });
 
