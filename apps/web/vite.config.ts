@@ -1,7 +1,9 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
-const API_TARGET = process.env["API_URL"] ?? "http://localhost:5175";
+// The address the API listens on by default, not `localhost`: that name may
+// resolve to ::1 first, where nothing answers.
+const API_TARGET = process.env["API_URL"] ?? "http://127.0.0.1:5175";
 
 export default defineConfig({
   plugins: [react()],

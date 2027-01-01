@@ -254,8 +254,11 @@ const app = createApp({
   ...(isProduction ? { clientDir } : {}),
 });
 
+const server = serverOptions(port, app, process.env["SERVER_HOST"]);
+
 logger.info("server.started", {
   port,
+  hostname: server.hostname,
   scenariosDir,
   varDir,
   emulatorGrpcTarget,
@@ -310,4 +313,4 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
   });
 }
 
-export default serverOptions(port, app);
+export default server;

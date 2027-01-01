@@ -1584,4 +1584,12 @@ describe("serverOptions", () => {
     // or a wait in the queue is routinely longer.
     expect(serverOptions(0, harness()).idleTimeout).toBe(0);
   });
+
+  test.each([undefined, "", " "])("listens on this machine alone when the host is %p", (host) => {
+    expect(serverOptions(0, harness(), host).hostname).toBe("127.0.0.1");
+  });
+
+  test("listens where it is told to", () => {
+    expect(serverOptions(0, harness(), "0.0.0.0").hostname).toBe("0.0.0.0");
+  });
 });
