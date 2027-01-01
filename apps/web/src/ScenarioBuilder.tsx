@@ -2,7 +2,13 @@ import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import IconButton from "@mui/material/IconButton";
 import Tooltip from "@mui/material/Tooltip";
 import EditIcon from "@mui/icons-material/Edit";
-import type { PersonaReviewSettings, Platform, Target, UiFormat } from "@gemma-e2e/core/schema";
+import type {
+  PersonaReviewSettings,
+  Platform,
+  Target,
+  UiFormat,
+  WebTarget,
+} from "@gemma-e2e/core/schema";
 import { PersonaReviewSettingsEditor } from "./PersonaReviewSettingsEditor.tsx";
 import {
   createScenario,
@@ -96,6 +102,11 @@ interface Draft {
   appPackage: string;
   appActivity: string;
   url: string;
+  /**
+   * Carried through untouched, like a case's `target`: the form does not show
+   * it, and a draft that dropped it would delete it from the file on save.
+   */
+  viewport?: WebTarget["viewport"];
   model: string;
   uiFormat: string;
   cases: CaseDraft[];
@@ -120,7 +131,7 @@ function emptyDraft(): Draft {
  * Turns a saved scenario back into form state. Fresh case keys each time, so a
  * reopened dialog never reuses a key React has already seen for other values.
  */
-function draftOf(scenario: Scenario): Draft {
+export function draftOf(scenario: Scenario): Draft {
   return {
     personaReview: scenario.personaReview,
     id: scenario.id,
@@ -130,6 +141,7 @@ function draftOf(scenario: Scenario): Draft {
     appPackage: scenario.target?.platform === "android" ? scenario.target.package : "",
     appActivity: scenario.target?.platform === "android" ? (scenario.target.activity ?? "") : "",
     url: scenario.target?.platform === "web" ? scenario.target.url : "",
+    viewport: scenario.target?.platform === "web" ? scenario.target.viewport : undefined,
     model: scenario.model ?? SERVER_DEFAULT,
     uiFormat: uiFormatChoiceOf(scenario.uiFormat),
     cases: scenario.cases.map((one) => {
@@ -154,8 +166,8 @@ function draftOf(scenario: Scenario): Draft {
  * undefined when the chosen platform's required field is blank, which is how a
  * scenario says "drive whatever is already on screen".
  */
-function buildTarget(
-  draft: Pick<Draft, "platform" | "appPackage" | "appActivity" | "url">,
+export function buildTarget(
+  draft: Pick<Draft, "platform" | "appPackage" | "appActivity" | "url" | "viewport">,
 ): Target | undefined {
   switch (draft.platform) {
     case "android": {
@@ -174,7 +186,14 @@ function buildTarget(
     case "web": {
       const url = draft.url.trim();
       const isBlank = url === "";
-      return isBlank ? undefined : { platform: "web", url };
+      if (isBlank) {
+        return undefined;
+      }
+      return {
+        platform: "web",
+        url,
+        ...(draft.viewport === undefined ? {} : { viewport: draft.viewport }),
+      };
     }
   }
 }
@@ -258,6 +277,7 @@ export function ScenarioBuilder({ models, scenario, onSaved }: ScenarioBuilderPr
   const [appPackage, setAppPackage] = useState(() => initial().appPackage);
   const [appActivity, setAppActivity] = useState(() => initial().appActivity);
   const [url, setUrl] = useState(() => initial().url);
+  const [viewport, setViewport] = useState(() => initial().viewport);
   const [model, setModel] = useState(() => initial().model);
   const [uiFormat, setUiFormat] = useState(() => initial().uiFormat);
   const [personaReview, setPersonaReview] = useState<PersonaReviewSettings | undefined>(
@@ -292,6 +312,7 @@ export function ScenarioBuilder({ models, scenario, onSaved }: ScenarioBuilderPr
     setAppPackage(start.appPackage);
     setAppActivity(start.appActivity);
     setUrl(start.url);
+    setViewport(start.viewport);
     setModel(start.model);
     setUiFormat(start.uiFormat);
     setPersonaReview(start.personaReview);
@@ -333,7 +354,7 @@ export function ScenarioBuilder({ models, scenario, onSaved }: ScenarioBuilderPr
     setSaving(true);
     setError(null);
 
-    const target = buildTarget({ platform, appPackage, appActivity, url });
+    const target = buildTarget({ platform, appPackage, appActivity, url, viewport });
 
     const parsedTags = parseTags(tags);
 
