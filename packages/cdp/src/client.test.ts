@@ -80,6 +80,11 @@ class FakeChrome implements SocketLike {
     });
   }
 
+  /** Pushes any other event, as the page's own session would report it. */
+  announce(method: string, params: Record<string, unknown>, sessionId: string): void {
+    this.#deliver({ method, params, sessionId });
+  }
+
   announceLifecycle(name: string, sessionId: string): void {
     this.#deliver({ method: "Page.lifecycleEvent", params: { name }, sessionId });
   }
@@ -547,6 +552,50 @@ describe("input", () => {
     });
     await Bun.sleep(20);
 
+    expect(settled).toBe(false);
+
+    chrome.announceLifecycle("networkIdle", session.sessionId);
+    await Bun.sleep(10);
+    expect(settled).toBe(true);
+  });
+
+  test.each([
+    ["a step within a single-page app", "Page.navigatedWithinDocument", { frameId: "T1" }],
+    [
+      "a page restored from the back/forward cache",
+      "Page.frameNavigated",
+      { frame: { id: "T1" }, type: "BackForwardCacheRestore" },
+    ],
+  ])(
+    "back is over at once for %s, which never announces networkIdle",
+    async (_, method, params) => {
+      const chrome = new FakeChrome();
+      const cdp = client(chrome);
+      const session = await openSession(chrome, cdp);
+      chrome.results["Runtime.evaluate"] = { result: { value: true } };
+
+      const pressed = cdp.keyevent(session, "back");
+      await Bun.sleep(10);
+      chrome.announce(method, params, session.sessionId);
+
+      // Resolving well inside the navigation timeout is the assertion.
+      await pressed;
+    },
+  );
+
+  test("back ignores a frame inside the page moving", async () => {
+    const chrome = new FakeChrome();
+    const cdp = client(chrome);
+    const session = await openSession(chrome, cdp);
+    chrome.results["Runtime.evaluate"] = { result: { value: true } };
+
+    let settled = false;
+    void cdp.keyevent(session, "back").then(() => {
+      settled = true;
+    });
+    await Bun.sleep(10);
+    chrome.announce("Page.navigatedWithinDocument", { frameId: "an-iframe" }, session.sessionId);
+    await Bun.sleep(10);
     expect(settled).toBe(false);
 
     chrome.announceLifecycle("networkIdle", session.sessionId);

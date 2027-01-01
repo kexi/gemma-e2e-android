@@ -274,6 +274,50 @@ export class CdpClient {
     });
   }
 
+  /**
+   * Waits for a step back through history to arrive.
+   *
+   * `networkIdle` alone is not enough: it is announced only for a page that
+   * loads. A single-page app steps back within its document, and a page may be
+   * restored whole from the back/forward cache; both are complete when the
+   * event below arrives, and waiting for quiet would spend the whole timeout.
+   */
+  async #waitForHistoryStep(session: CdpSession): Promise<void> {
+    const cdp = await this.#connect();
+
+    const offs: (() => void)[] = [];
+    const arrived = new Promise<void>((resolve) => {
+      offs.push(
+        cdp.on("Page.navigatedWithinDocument", (event) => {
+          // A page's main frame shares its target's id; a frame inside it
+          // moving is not this step.
+          const isOurs =
+            event.sessionId === session.sessionId && event.params["frameId"] === session.targetId;
+          if (isOurs) {
+            resolve();
+          }
+        }),
+        cdp.on("Page.frameNavigated", (event) => {
+          const frame = event.params["frame"] as { id?: string } | undefined;
+          const isOurs = event.sessionId === session.sessionId && frame?.id === session.targetId;
+          const isRestored = event.params["type"] === "BackForwardCacheRestore";
+          if (isOurs && isRestored) {
+            resolve();
+          }
+        }),
+      );
+    });
+
+    const quiet = this.#waitForLifecycle(session, "networkIdle");
+    try {
+      await Promise.race([arrived, quiet]);
+    } finally {
+      for (const off of offs) {
+        off();
+      }
+    }
+  }
+
   /** Reads the page as the tree the serializer renders. */
   async dumpUi(session: CdpSession): Promise<UiNode> {
     const raw = await this.#evaluate<RawTree>(session, COLLECT_JS);
@@ -403,7 +447,7 @@ export class CdpClient {
       // one arrived at. Waited on the same signal `navigate` uses -- and with
       // the same bound, since a page that never goes idle must not hang a run.
       case "back": {
-        const settled = this.#waitForLifecycle(session, "networkIdle");
+        const settled = this.#waitForHistoryStep(session);
         await this.#evaluate(session, "(() => { history.back(); return true })()");
         await settled;
         return;
