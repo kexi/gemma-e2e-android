@@ -531,6 +531,21 @@ describeWithFirestore("Store", () => {
       expect((await store.getRun(id))?.status).toBe("error");
     });
 
+    test("closes the case that was on the device, and keeps the verdicts before it", async () => {
+      const id = await orphan("running");
+      const input = { runId: id, title: "Case", prompt: "Log in", model: "m" };
+      await store.createCase({ ...input, caseId: "done", order: 0 });
+      await store.finishCase(id, "done", { status: "passed", verdictReason: "ok" });
+      await store.createCase({ ...input, caseId: "cut-off", order: 1 });
+
+      await store.settleOrphanedRuns(REASON);
+
+      const [done, cutOff] = (await store.getRun(id))?.cases ?? [];
+      expect(done).toMatchObject({ status: "passed", verdictReason: "ok" });
+      expect(cutOff).toMatchObject({ status: "error", verdictReason: REASON });
+      expect(cutOff?.finishedAt).not.toBeNull();
+    });
+
     test("leaves a run that already reached a verdict untouched", async () => {
       const id = await orphan("running");
       await store.finishRun(id, { status: "passed", verdictReason: "all 1 cases passed" });

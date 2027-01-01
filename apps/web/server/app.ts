@@ -15,7 +15,13 @@ import {
   visit,
   type YAMLMap as YamlMap,
 } from "yaml";
-import { loadScenariosDir, type Run, type Scenario, ScenarioSchema } from "@gemma-e2e/core";
+import {
+  findScenarioPath,
+  loadScenariosDir,
+  type Run,
+  type Scenario,
+  ScenarioSchema,
+} from "@gemma-e2e/core";
 import { errorFields, type Logger, noopLogger } from "@gemma-e2e/logger";
 import type { RunEvent } from "@gemma-e2e/agent";
 import { RunEventBus } from "./bus.ts";
@@ -130,6 +136,18 @@ export function movesTheHistory(event: RunEvent): boolean {
 // built with createBunWebSocket(), which is deprecated in favour of this.
 export { websocket };
 
+/**
+ * What the entrypoint hands to `Bun.serve`.
+ *
+ * `idleTimeout: 0` because Bun otherwise closes any connection that has carried
+ * nothing for ten seconds, and a run's event stream is silent for longer than
+ * that as a matter of course: one model decision can take a minute, and a
+ * queued run says nothing until a device frees up.
+ */
+export function serverOptions(port: number, app: ReturnType<typeof createApp>) {
+  return { port, fetch: app.fetch, websocket, idleTimeout: 0 };
+}
+
 export function createApp(deps: AppDeps) {
   const bus = deps.bus ?? new RunEventBus();
   const log = deps.logger ?? noopLogger;
@@ -197,8 +215,12 @@ export function createApp(deps: AppDeps) {
     const path = join(deps.scenariosDir, `${scenario.id}.yaml`);
     // Refused rather than merged or overwritten: these files are git-managed,
     // and a builder that silently replaces one would destroy reviewed work.
-    const exists = await Bun.file(path).exists();
-    if (exists) {
+    // Looked up by id as well as by name: the same id in a `.yml` file, or
+    // declared inside another file, would make the whole listing fail to load.
+    const taken =
+      (await Bun.file(path).exists()) ||
+      (await findScenarioPath(deps.scenariosDir, scenario.id)) !== null;
+    if (taken) {
       return c.json({ error: `scenario "${scenario.id}" already exists` }, 409);
     }
 
@@ -260,11 +282,10 @@ export function createApp(deps: AppDeps) {
       return c.json({ error: `duplicate case id "${duplicate}"` }, 400);
     }
 
-    const path = join(deps.scenariosDir, `${scenario.id}.yaml`);
+    const path = await findScenarioPath(deps.scenariosDir, scenario.id);
     // 404 rather than an upsert: PUT here edits a file the user picked from the
     // listing, and creating one from a mistyped URL would hide the typo.
-    const exists = await Bun.file(path).exists();
-    if (!exists) {
+    if (path === null) {
       return c.json({ error: `no such scenario: ${scenario.id}` }, 404);
     }
 
@@ -303,9 +324,8 @@ export function createApp(deps: AppDeps) {
       return c.json({ error: "id must be a lowercase slug (a-z, 0-9, hyphen)" }, 400);
     }
 
-    const path = join(deps.scenariosDir, `${id}.yaml`);
-    const exists = await Bun.file(path).exists();
-    if (!exists) {
+    const path = await findScenarioPath(deps.scenariosDir, id);
+    if (path === null) {
       return c.json({ error: `no such scenario: ${id}` }, 404);
     }
 
@@ -932,6 +952,13 @@ function editScenarioYaml(current: string, scenario: Scenario): string {
       : doc.createNode(rest[key]);
     return existing;
   });
+
+  // An `id` the file states itself is kept: it may differ from the file name,
+  // and dropping it would rename the scenario.
+  const declaredId = previous.get("id");
+  if (declaredId !== undefined) {
+    root.items.unshift(declaredId);
+  }
 
   restoreHeadComment(root, head);
   foldPrompts(doc);

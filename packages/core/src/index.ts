@@ -71,4 +71,4 @@ export type {
 export { centerOf, serializeAsXml, serializeForLlm, serializeUi } from "./serialize.ts";
 export type { SerializedUi, UiRef } from "./serialize.ts";
 
-export { loadScenario, loadScenariosDir, ScenarioLoadError } from "./scenario.ts";
+export { findScenarioPath, loadScenario, loadScenariosDir, ScenarioLoadError } from "./scenario.ts";

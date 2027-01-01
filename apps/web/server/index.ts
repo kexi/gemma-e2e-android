@@ -14,7 +14,7 @@ import {
 import { parseUiFormat } from "@gemma-e2e/core";
 import { createLogger, errorFields, parseLogLevel } from "@gemma-e2e/logger";
 import { Store } from "@gemma-e2e/store";
-import { createApp, type StartRunInput, websocket } from "./app.ts";
+import { createApp, serverOptions, type StartRunInput } from "./app.ts";
 import { CdpDeviceSource } from "./cdp-device.ts";
 import { DEFAULT_EMULATOR_GRPC_TARGET, EmulatorClient } from "./device-stream.ts";
 import { listModels } from "./models.ts";
@@ -300,4 +300,4 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
   });
 }
 
-export default { port, fetch: app.fetch, websocket };
+export default serverOptions(port, app);

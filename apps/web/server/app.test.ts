@@ -8,6 +8,7 @@ import type { RunEvent } from "@gemma-e2e/agent";
 import { RunEventBus } from "./bus.ts";
 import {
   createApp,
+  serverOptions,
   type DeviceSource,
   movesTheHistory,
   type StartRunInput,
@@ -455,6 +456,42 @@ cases:
       scenarios: { id: string; tags: string[] }[];
     };
     expect(listed.scenarios.find((one) => one.id === "login")?.tags).toEqual([]);
+  });
+
+  test("edits and deletes a scenario kept in a .yml file", async () => {
+    const path = join(scenariosDir, "signup.yml");
+    await writeFile(path, LOGIN_YAML, "utf8");
+
+    expect((await put("signup", { ...EDITED_LOGIN, title: "Revised" })).status).toBe(200);
+    expect(await readFile(path, "utf8")).toContain("title: Revised");
+
+    const res = await harness().request("/api/scenarios/signup", { method: "DELETE" });
+    expect(res.status).toBe(204);
+    expect(await Bun.file(path).exists()).toBe(false);
+  });
+
+  test("finds a file by the id it declares, and keeps that id", async () => {
+    const path = join(scenariosDir, "file-name.yaml");
+    await writeFile(path, `id: declared\n${LOGIN_YAML}`, "utf8");
+
+    expect((await put("declared", { ...EDITED_LOGIN, title: "Revised" })).status).toBe(200);
+
+    const written = await readFile(path, "utf8");
+    expect(written).toContain("id: declared");
+    expect(written).toContain("title: Revised");
+  });
+
+  test("refuses to create an id a .yml file already holds, which would break the listing", async () => {
+    await writeFile(join(scenariosDir, "signup.yml"), LOGIN_YAML, "utf8");
+
+    const res = await harness().request("/api/scenarios", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...EDITED_LOGIN, id: "signup" }),
+    });
+
+    expect(res.status).toBe(409);
+    expect((await harness().request("/api/scenarios")).status).toBe(200);
   });
 
   test("reports a scenario that is not on disk as 404 rather than creating it", async () => {
@@ -1538,5 +1575,13 @@ describe("GET /api/device", () => {
     const res = await withDevices({}).request("/api/device/platforms");
 
     expect(res.status).toBe(404);
+  });
+});
+
+describe("serverOptions", () => {
+  test("never lets Bun drop a silent connection, which a run's event stream often is", () => {
+    // Bun's default closes a stream after ten quiet seconds; a model decision
+    // or a wait in the queue is routinely longer.
+    expect(serverOptions(0, harness()).idleTimeout).toBe(0);
   });
 });

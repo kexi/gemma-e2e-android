@@ -451,9 +451,21 @@ export class Store {
     // remove, and a batch is the cheapest way to make the whole sweep land or
     // none of it.
     const finishedAt = new Date().toISOString();
+    const abandoned = { status: "error", verdictReason: reason, finishedAt } as const;
     const batch = this.#db.batch();
     for (const doc of snapshot.docs) {
-      batch.update(doc.ref, { status: "error", verdictReason: reason, finishedAt });
+      batch.update(doc.ref, abandoned);
+
+      // The case that was on the device goes with its run: left at `running`, it
+      // would read as still in progress inside a run that is over.
+      const running = await doc.ref
+        .collection(CASES)
+        .withConverter(caseConverter)
+        .where("status", "==", "running")
+        .get();
+      for (const caseDoc of running.docs) {
+        batch.update(caseDoc.ref, abandoned);
+      }
     }
     await batch.commit();
 
