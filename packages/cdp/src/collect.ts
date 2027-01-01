@@ -58,6 +58,20 @@ export const COLLECT_JS = String.raw`(() => {
     return out.replace(/\s+/g, " ").trim();
   };
 
+  // Cut to the viewport, as uiautomator cuts to the screen: a tap goes to the
+  // centre of this box, and the centre of an element hanging over the edge can
+  // lie outside the page, where a click reaches nothing.
+  const visiblePart = (rect) => {
+    const left = Math.max(rect.left, 0);
+    const top = Math.max(rect.top, 0);
+    return {
+      x: left,
+      y: top,
+      width: Math.min(rect.right, innerWidth) - left,
+      height: Math.min(rect.bottom, innerHeight) - top,
+    };
+  };
+
   const isEditable = (el, tag) => {
     if (tag === "textarea") return true;
     if (el.isContentEditable) return true;
@@ -169,7 +183,7 @@ export const COLLECT_JS = String.raw`(() => {
         id: el.id || "",
         label,
         text,
-        rect: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+        rect: visiblePart(rect),
         clickable,
         editable,
         disabled: el.disabled === true || el.getAttribute("aria-disabled") === "true",
