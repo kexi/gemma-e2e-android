@@ -39,6 +39,15 @@ export const DEFAULT_BASE_URL = "http://localhost:1234/v1";
 export const DEFAULT_MODEL = "gemma-4-12b";
 const PLUGIN_NAME = "lmstudio";
 const MAX_ATTEMPTS = 3;
+/**
+ * The deadline for one decision, retries included.
+ *
+ * Generous because a slow local model may reason for a minute or more. What it
+ * is for is a server that accepted the request and never answers: the HTTP
+ * client alone would wait ten minutes, several times over, with every queued
+ * run behind it.
+ */
+export const DEFAULT_DECISION_TIMEOUT_MS = 300_000;
 
 /**
  * The two paragraphs that differ by format: what the screen is, and how an
@@ -190,6 +199,8 @@ export interface GenerateRequest {
   system: string;
   prompt: string;
   tools: ActionTool[];
+  /** Aborted when the decision's deadline passes. */
+  signal: AbortSignal;
 }
 
 /** Injection seam: tests supply a stub so retries need no model server. */
@@ -202,6 +213,8 @@ export interface GenkitLlmOptions {
   uiFormat?: UiFormat | undefined;
   apiKey?: string | undefined;
   maxAttempts?: number | undefined;
+  /** Defaults to {@link DEFAULT_DECISION_TIMEOUT_MS}. */
+  timeoutMs?: number | undefined;
   generate?: GenerateFn | undefined;
   /** Defaults to a no-op, so constructing a client never writes on its own. */
   logger?: Logger | undefined;
@@ -339,6 +352,7 @@ function genkitGenerate(options: GenkitLlmOptions): GenerateFn {
       // rather than into a decision nobody can act on.
       toolChoice: "required",
       returnToolRequests: true,
+      abortSignal: request.signal,
     });
 
     return {
@@ -352,6 +366,13 @@ function genkitGenerate(options: GenkitLlmOptions): GenerateFn {
   };
 }
 
+function assertValidTimeout(timeoutMs: number | undefined): void {
+  const isValid = timeoutMs === undefined || (Number.isFinite(timeoutMs) && timeoutMs > 0);
+  if (!isValid) {
+    throw new Error("the decision timeoutMs must be positive and finite");
+  }
+}
+
 /**
  * Builds the {@link LlmFactory} the agent loop takes, sharing one Genkit
  * instance (and therefore one HTTP client) across every model in a run.
@@ -361,6 +382,9 @@ function genkitGenerate(options: GenkitLlmOptions): GenerateFn {
  * silently misroute a decision if runs ever overlap.
  */
 export function createGenkitLlmFactory(options: GenkitLlmOptions = {}): LlmFactory {
+  // Checked here too, so a bad setting stops the server at startup instead of
+  // failing every case.
+  assertValidTimeout(options.timeoutMs);
   const generate = options.generate ?? genkitGenerate(options);
   return (model, uiFormat) => new GenkitLlm({ ...options, model, uiFormat, generate });
 }
@@ -389,6 +413,7 @@ export function createGenkitLlmFactory(options: GenkitLlmOptions = {}): LlmFacto
 export class GenkitLlm implements Llm {
   readonly #model: string;
   readonly #maxAttempts: number;
+  readonly #timeoutMs: number;
   readonly #system: string;
   readonly #tools: ActionTool[];
   readonly #generate: GenerateFn;
@@ -398,6 +423,8 @@ export class GenkitLlm implements Llm {
   constructor(options: GenkitLlmOptions = {}) {
     this.#model = options.model ?? process.env["LLM_MODEL"] ?? DEFAULT_MODEL;
     this.#maxAttempts = options.maxAttempts ?? MAX_ATTEMPTS;
+    assertValidTimeout(options.timeoutMs);
+    this.#timeoutMs = options.timeoutMs ?? DEFAULT_DECISION_TIMEOUT_MS;
     const uiFormat = options.uiFormat ?? "text";
     this.#system = systemPromptFor(uiFormat);
     this.#tools = actionTools(uiFormat);
@@ -407,6 +434,28 @@ export class GenkitLlm implements Llm {
   }
 
   async decide(input: DecideInput): Promise<Action> {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // Raced as well as signalled: a client that ignores the signal must not
+    // hold the run either.
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        const error = new LlmDecisionError(
+          `${this.#model} did not decide within ${this.#timeoutMs}ms`,
+        );
+        controller.abort(error);
+        reject(error);
+      }, this.#timeoutMs);
+    });
+
+    try {
+      return await Promise.race([this.#decideWithRetries(input, controller.signal), deadline]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async #decideWithRetries(input: DecideInput, signal: AbortSignal): Promise<Action> {
     const prompt = buildDecisionPrompt(input);
     let lastError: unknown;
 
@@ -422,6 +471,7 @@ export class GenkitLlm implements Llm {
           system: this.#system,
           prompt,
           tools: this.#tools,
+          signal,
         });
 
         // Validated here rather than trusted because it arrived as a tool call:
@@ -450,6 +500,9 @@ export class GenkitLlm implements Llm {
           durationMs: Math.round(this.#now() - startedAt),
           ...errorFields(error),
         });
+
+        // Out of time, so there is no attempt left to make.
+        signal.throwIfAborted();
       }
     }
 
