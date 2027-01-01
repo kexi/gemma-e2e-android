@@ -8,6 +8,12 @@ on:
 permissions:
   contents: read
 
+# A newer push makes the older run's answer worthless. Runs on main are kept, so
+# every merged commit has a result of its own.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   secrets-scan:
     runs-on: ubuntu-latest
@@ -40,6 +46,34 @@ jobs:
       - run: bun run typecheck
       # One broken file keeps the dashboard from listing any scenario.
       - run: bun run apps/cli/src/main.ts scenario validate scenarios/*.yaml
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - run: bun install --frozen-lockfile
+      - run: bun run --cwd apps/web build
+      - run: bun run --cwd apps/example-web build
+
+  # The DOM collector runs inside the page, so no unit test reaches it.
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      - run: bun install --frozen-lockfile
+      # Chrome ships on the GitHub-hosted ubuntu image.
+      - name: Drive the example app in Chrome
+        run: |
+          bun run --cwd apps/example-web dev &
+          google-chrome --headless --remote-debugging-port=9222 \
+            --user-data-dir="$RUNNER_TEMP/chrome" --no-first-run about:blank &
+          curl --silent --show-error --fail --output /dev/null --output /dev/null \
+            --retry 30 --retry-delay 1 --retry-all-errors \
+            http://localhost:5174 http://127.0.0.1:9222/json/version
+          bun run packages/cdp/scripts/check.ts
 
   knowledge:
     runs-on: ubuntu-latest
