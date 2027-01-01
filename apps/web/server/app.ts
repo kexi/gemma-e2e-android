@@ -180,6 +180,20 @@ export function createApp(deps: AppDeps) {
     });
   });
 
+  // A page on any site can make the browser send a POST here, as long as its
+  // content type is one a plain form could send. Requiring JSON turns that into
+  // a request the browser asks permission for first, and nothing here grants it.
+  app.use("/api/*", async (c, next) => {
+    const carriesBody = c.req.method === "POST" || c.req.method === "PUT";
+    const mediaType = (c.req.header("content-type") ?? "").split(";")[0]?.trim().toLowerCase();
+    const isRefused = carriesBody && mediaType !== "application/json";
+    if (isRefused) {
+      return c.json({ error: "content-type must be application/json" }, 415);
+    }
+    await next();
+    return;
+  });
+
   app.get("/api/scenarios", async (c) => {
     try {
       const scenarios = await loadScenariosDir(deps.scenariosDir);

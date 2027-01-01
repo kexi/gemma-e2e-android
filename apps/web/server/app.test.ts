@@ -1578,6 +1578,31 @@ describe("GET /api/device", () => {
   });
 });
 
+describe("requests from other sites", () => {
+  test.each(["text/plain", "application/x-www-form-urlencoded", undefined])(
+    "refuses a body sent as %p, which another site's page can post unasked",
+    async (type) => {
+      const res = await harness().request("/api/runs", {
+        method: "POST",
+        ...(type === undefined ? {} : { headers: { "content-type": type } }),
+        body: JSON.stringify({ scenarioId: "login" }),
+      });
+
+      expect(res.status).toBe(415);
+    },
+  );
+
+  test("accepts JSON that names its charset", async () => {
+    const res = await harness().request("/api/runs", {
+      method: "POST",
+      headers: { "content-type": "application/json; charset=utf-8" },
+      body: JSON.stringify({ scenarioId: "login" }),
+    });
+
+    expect(res.status).toBe(202);
+  });
+});
+
 describe("serverOptions", () => {
   test("never lets Bun drop a silent connection, which a run's event stream often is", () => {
     // Bun's default closes a stream after ten quiet seconds; a model decision
