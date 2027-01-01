@@ -90,6 +90,36 @@ describe("dumpUi", () => {
   });
 });
 
+describe("dumpUi when uiautomator cannot dump", () => {
+  // What uiautomator does on a screen that never goes idle: an error on
+  // stderr, and exit code 0.
+  const NOT_IDLE: CommandResult = {
+    exitCode: 0,
+    stdout: "",
+    stderr: "ERROR: could not get idle state.",
+  };
+  const isRead = (argv: string[]) => argv.includes("cat");
+
+  test("fails instead of reading the file an earlier dump left behind", async () => {
+    const { calls, run } = recorder([NOT_IDLE, NOT_IDLE, LOGIN_SCREEN_XML]);
+
+    await expect(new AdbClient({ run }).dumpUi()).rejects.toThrow(/could not get idle state/);
+    expect(calls.some(isRead)).toBe(false);
+  });
+
+  test("tries again, since an animation usually ends", async () => {
+    const { run } = recorder([
+      NOT_IDLE,
+      "UI hierchary dumped to: /sdcard/window_dump.xml",
+      LOGIN_SCREEN_XML,
+    ]);
+
+    const tree = await new AdbClient({ run }).dumpUi();
+
+    expect(tree.className).toBe("android.widget.FrameLayout");
+  });
+});
+
 describe("input commands", () => {
   test("typeText escapes spaces as %s", async () => {
     const { calls, run } = recorder();

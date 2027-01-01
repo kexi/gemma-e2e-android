@@ -67,6 +67,12 @@ export class AdbError extends Error {
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEVICE_UI_DUMP_PATH = "/sdcard/window_dump.xml";
+/**
+ * Two, because an animation often ends while the first attempt waits for it.
+ * Each failed attempt already costs uiautomator's own ten-second idle wait, so
+ * more would stall a run on a screen that never stops moving.
+ */
+const DUMP_ATTEMPTS = 2;
 
 const KEYCODES: Record<KeyName, string> = {
   back: "KEYCODE_BACK",
@@ -271,8 +277,26 @@ export class AdbClient {
   }
 
   async dumpUiXml(): Promise<string> {
-    await this.exec(["shell", "uiautomator", "dump", DEVICE_UI_DUMP_PATH]);
-    return await this.exec(["shell", "cat", DEVICE_UI_DUMP_PATH]);
+    const argv = this.buildArgv(["shell", "uiautomator", "dump", DEVICE_UI_DUMP_PATH]);
+
+    for (let attempt = 1; ; attempt++) {
+      const result = await this.#run(argv, { timeoutMs: this.#timeoutMs });
+
+      // The exit code alone cannot be trusted: uiautomator exits 0 even when a
+      // screen that never goes idle stopped it from dumping, and the file is
+      // then still the one from an earlier step. Reading it would hand the
+      // model a screen that is no longer there, so only the line printed after
+      // a completed write counts.
+      const isWritten = result.exitCode === 0 && result.stdout.includes("dumped to:");
+      if (isWritten) {
+        return await this.exec(["shell", "cat", DEVICE_UI_DUMP_PATH]);
+      }
+
+      const isLastAttempt = attempt === DUMP_ATTEMPTS;
+      if (isLastAttempt) {
+        throw this.#fail(argv, result);
+      }
+    }
   }
 
   /**
