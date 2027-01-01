@@ -102,6 +102,9 @@ export function escapeInputText(text: string): string {
   return text.replace(/([\\()<>|;&*~"'`$\][?{}#])/g, "\\$1").replace(/ /g, "%s");
 }
 
+/** A `%` directly before an `s`, which `input text` would read as a space. */
+const LITERAL_PERCENT_S = /(?<=%)(?=s)/;
+
 /**
  * Pulls the activity out of a `dumpsys window` focus line. Both lines name a
  * window as `… pkg/pkg.SomeActivity}`, sometimes with a hash and a session id
@@ -368,8 +371,36 @@ export class AdbClient {
     ]);
   }
 
+  /**
+   * Types into whatever holds focus.
+   *
+   * A line break is pressed as Enter, never sent inside the text: `adb shell`
+   * hands its arguments to a shell on the device, which would run everything
+   * after the break as a command of its own.
+   */
   async typeText(text: string): Promise<void> {
-    await this.exec(["shell", "input", "text", escapeInputText(text)]);
+    const lines = text.split(/\r\n|\r|\n/);
+    for (const [index, line] of lines.entries()) {
+      const isAfterBreak = index > 0;
+      if (isAfterBreak) {
+        await this.keyevent("enter");
+      }
+
+      // An empty line has nothing to type; an entirely empty text still goes
+      // through, so the device reports it as the mistake it is.
+      const isBlankLine = line === "" && lines.length > 1;
+      if (!isBlankLine) {
+        await this.#typeLine(line);
+      }
+    }
+  }
+
+  async #typeLine(line: string): Promise<void> {
+    // Sent in pieces that split each "%s", since the device offers no escape
+    // for it: "50%sale" would otherwise arrive as "50 ale".
+    for (const piece of line.split(LITERAL_PERCENT_S)) {
+      await this.exec(["shell", "input", "text", escapeInputText(piece)]);
+    }
   }
 
   async keyevent(key: KeyName): Promise<void> {

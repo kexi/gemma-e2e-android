@@ -127,6 +127,23 @@ describe("input commands", () => {
     expect(calls[0]?.at(-1)).toBe("hello%sworld");
   });
 
+  test("typeText presses Enter for a line break, so no text reaches the device's shell as a command", async () => {
+    const { calls, run } = recorder();
+    await new AdbClient({ run }).typeText("first\nreboot\r\n");
+    expect(calls.map((c) => c.slice(3).join(" "))).toEqual([
+      "text first",
+      "keyevent KEYCODE_ENTER",
+      "text reboot",
+      "keyevent KEYCODE_ENTER",
+    ]);
+  });
+
+  test("typeText keeps a literal %s from turning into a space", async () => {
+    const { calls, run } = recorder();
+    await new AdbClient({ run }).typeText("50%sale");
+    expect(calls.map((c) => c.at(-1))).toEqual(["50%", "sale"]);
+  });
+
   test("keyevent maps names to Android keycodes", async () => {
     const { calls, run } = recorder(["", "", ""]);
     const adb = new AdbClient({ run });
