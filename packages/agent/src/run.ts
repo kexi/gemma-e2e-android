@@ -194,6 +194,13 @@ export class RefResolutionError extends Error {
  */
 const HISTORY_WINDOW = 30;
 
+/**
+ * The longest one `wait` may hold the run. The model names the number, and a
+ * slip such as 600000 would otherwise stop this run and every one queued
+ * behind it. A screen that needs longer can be waited for again.
+ */
+const MAX_WAIT_MS = 30_000;
+
 /** Consecutive identical (screen, action) pairs before the prompt says so. */
 const LOOP_WARN_AFTER = 2;
 /** …and before the repetition is also written to the step's note. */
@@ -202,6 +209,12 @@ const LOOP_NOTE_AFTER = 3;
 const LOOP_WARNING =
   "WARNING: the last action was repeated on an identical screen with no effect; " +
   "try a different action or finish with failed";
+
+/** Cuts a wait to {@link MAX_WAIT_MS}, so the step records the wait that took place. */
+function boundWait(action: Action): Action {
+  const isTooLong = action.type === "wait" && action.ms > MAX_WAIT_MS;
+  return isTooLong ? { ...action, ms: MAX_WAIT_MS } : action;
+}
 
 function describeAction(action: Action): string {
   switch (action.type) {
@@ -479,7 +492,7 @@ async function runCase(ctx: CaseContext): Promise<CaseResult> {
       // retries a single decision needed, which is what a step's wall-clock
       // cost actually is, while `llm.decided` reports one generation.
       const decideStartedAt = now();
-      const action = await llm.decide({
+      const decided = await llm.decide({
         scenarioPrompt: testCase.prompt,
         historySummary: history.slice(-HISTORY_WINDOW).join("\n"),
         uiText,
@@ -490,6 +503,7 @@ async function runCase(ctx: CaseContext): Promise<CaseResult> {
         signal,
       });
       const llmDurationMs = Math.round(now() - decideStartedAt);
+      const action = boundWait(decided);
       emit({ type: "action_decided", runId, caseId, index, action, llmDurationMs });
       log.info("case.action_decided", {
         index,
