@@ -20,6 +20,10 @@ cases:
       Check that a user can log in. Enter the email "demo@example.com" and the
       password "demo1234", submit the form, and confirm that the app reaches the
       logged-in shop screen listing coffee beans.
+    # Checked by code once the model reports "passed"; the model is not told.
+    expect:
+      - text: Yirgacheffe
+      - id: signOutButton
     maxSteps: 15
 
   - id: invalid-password
@@ -29,4 +33,7 @@ cases:
       "demo@example.com" and the password "wrongpass", submit the form, and
       confirm that the screen shows the error message "Invalid email or
       password". Finish with verdict "passed" once that message is visible.
+    expect:
+      - id: errorMessage
+        text: Invalid email or password
     maxSteps: 15

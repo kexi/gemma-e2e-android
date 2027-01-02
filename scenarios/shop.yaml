@@ -16,6 +16,9 @@ cases:
       email "demo@example.com" and the password "demo1234", open the
       "Yirgacheffe" bean from the shop list, add it to the cart, and confirm the
       cart screen shows a total of $18.00.
+    expect:
+      - id: cartTotal
+        text: $18.00
     maxSteps: 20
 
   - id: checkout-with-code
@@ -26,4 +29,7 @@ cases:
       the cart, and go through checkout. The checkout screen shows a
       confirmation code; the screen after it asks you to type that code back in.
       Enter it, place the order, and confirm that an order number is shown.
+    expect:
+      - id: orderNumber
+        pattern: KCS-\d+
     maxSteps: 30
