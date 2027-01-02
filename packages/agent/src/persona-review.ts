@@ -7,12 +7,15 @@ import {
   type Persona,
   type PersonaReviewReport,
 } from "@gemma-e2e/core";
+import { abortable } from "./abortable.ts";
 import { DEFAULT_BASE_URL, type ToolRequest } from "./llm.ts";
 
 export interface PersonaReviewInput {
   model: string;
   screenshotPath: string;
   personas: readonly Persona[];
+  /** Gives the review up, e.g. because the run was cancelled. */
+  signal?: AbortSignal | undefined;
 }
 
 export type PersonaReviewer = (input: PersonaReviewInput) => Promise<PersonaReviewReport>;
@@ -173,6 +176,7 @@ export function createPersonaReviewer(options: PersonaReviewerOptions = {}): Per
     model: string,
     image: Buffer,
     persona: Persona,
+    cancel: AbortSignal | undefined,
   ): Promise<PersonaReviewReport> => {
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -183,10 +187,12 @@ export function createPersonaReviewer(options: PersonaReviewerOptions = {}): Per
         reject(error);
       }, timeoutMs);
     });
+    const signal =
+      cancel === undefined ? controller.signal : AbortSignal.any([controller.signal, cancel]);
     const review = async (): Promise<PersonaReviewReport> => {
       let lastFormatError: unknown;
       for (let attempt = 1; attempt <= 2; attempt++) {
-        controller.signal.throwIfAborted();
+        signal.throwIfAborted();
         const response = await generate({
           model: `persona-review/${model}`,
           system: PERSONA_REVIEW_SYSTEM_PROMPT,
@@ -206,7 +212,7 @@ export function createPersonaReviewer(options: PersonaReviewerOptions = {}): Per
               },
             },
           ],
-          signal: controller.signal,
+          signal,
         });
         // Transport failures cannot be repaired by asking for a different report format.
         try {
@@ -235,7 +241,7 @@ export function createPersonaReviewer(options: PersonaReviewerOptions = {}): Per
       throw lastFormatError;
     };
     try {
-      return await Promise.race([review(), deadline]);
+      return await abortable(Promise.race([review(), deadline]), cancel);
     } finally {
       clearTimeout(timer);
     }
@@ -270,7 +276,7 @@ export function createPersonaReviewer(options: PersonaReviewerOptions = {}): Per
     const reports: PersonaReviewReport[] = [];
     for (const persona of personas) {
       try {
-        reports.push(await reviewPersona(input.model, image, persona));
+        reports.push(await reviewPersona(input.model, image, persona, input.signal));
       } catch (error) {
         // Named only when there are several, so a single-persona error reads as before.
         const detail = error instanceof Error ? error.message : String(error);

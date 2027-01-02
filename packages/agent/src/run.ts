@@ -23,6 +23,7 @@ import {
   type UiRef,
 } from "@gemma-e2e/core";
 import { errorFields, type Logger, noopLogger } from "@gemma-e2e/logger";
+import { abortable } from "./abortable.ts";
 import type { Driver, DriverSession, OpenDriver } from "./driver.ts";
 import type { Clock, LlmFactory } from "./llm.ts";
 import { recordCase } from "./recorder.ts";
@@ -146,6 +147,12 @@ export interface RunDeps {
   sleep?: ((ms: number) => Promise<void>) | undefined;
   /** Injection seam for the step timer; tests make a decision cost exact ms. */
   clock?: Clock | undefined;
+  /**
+   * Cancels the run. A wait on the model ends at once; an action already sent
+   * to the device finishes first. The case under way is torn down as after any
+   * error, so the next run starts from a device nobody is still driving.
+   */
+  signal?: AbortSignal | undefined;
 }
 
 export interface CaseResult {
@@ -163,6 +170,9 @@ export interface RunResult {
   reason: string | null;
   cases: CaseResult[];
 }
+
+/** What a cancelled run and its unfinished case say, so nobody reads a failed test. */
+export const CANCELLED_REASON = "cancelled before it finished";
 
 export class RefResolutionError extends Error {
   override readonly name = "RefResolutionError";
@@ -277,9 +287,28 @@ export async function runScenario(scenario: Scenario, deps: RunDeps): Promise<Ru
 
   const results: CaseResult[] = [];
 
+  // Set only when the cancellation cost the run something: one that arrives
+  // after the last verdict leaves that verdict standing.
+  let wasCancelled = false;
   for (const [order, testCase] of scenario.cases.entries()) {
+    wasCancelled = deps.signal?.aborted === true;
+    if (wasCancelled) {
+      break;
+    }
     const result = await runCase({ scenario, testCase, order, runId, deps, emit, log });
     results.push(result);
+    wasCancelled = result.reason === CANCELLED_REASON;
+    if (wasCancelled) {
+      break;
+    }
+  }
+
+  if (wasCancelled) {
+    const cancelled = { status: "error", reason: CANCELLED_REASON } as const;
+    await store.finishRun(runId, { status: cancelled.status, verdictReason: cancelled.reason });
+    emit({ type: "run_finished", runId, ...cancelled });
+    log.info("run.cancelled", { cases: results.length, of: scenario.cases.length });
+    return { runId, ...cancelled, cases: results };
   }
 
   // A scenario passes only when every case does: a bundle that reports "passed"
@@ -320,7 +349,9 @@ interface CaseContext {
 async function runCase(ctx: CaseContext): Promise<CaseResult> {
   const { scenario, testCase, order, runId, deps, emit } = ctx;
   const { store, screenshotDir } = deps;
-  const sleep = deps.sleep ?? defaultSleep;
+  const { signal } = deps;
+  const wait = deps.sleep ?? defaultSleep;
+  const sleep = (ms: number) => abortable(wait(ms), signal);
   const now = deps.clock ?? (() => performance.now());
   const caseId = testCase.id;
   const log = ctx.log.child({ caseId });
@@ -381,11 +412,22 @@ async function runCase(ctx: CaseContext): Promise<CaseResult> {
       throw recorded.error;
     }
   } catch (error) {
+    // Whatever the abort interrupted failed in its own words; the reader needs
+    // to know that someone stopped it.
+    const isCancelled = signal?.aborted === true;
     // Handled per case, not per run: a device hiccup during one case says
     // nothing about the next.
     status = "error";
-    reason = error instanceof Error ? error.message : String(error);
-    log.error("case.errored", { index, ...errorFields(error) });
+    reason = isCancelled
+      ? CANCELLED_REASON
+      : error instanceof Error
+        ? error.message
+        : String(error);
+    if (isCancelled) {
+      log.info("case.cancelled", { index });
+    } else {
+      log.error("case.errored", { index, ...errorFields(error) });
+    }
   } finally {
     await closeQuietly(session, log);
   }
@@ -402,6 +444,7 @@ async function runCase(ctx: CaseContext): Promise<CaseResult> {
     await mkdir(caseScreenshotDir, { recursive: true });
 
     while (index < testCase.maxSteps) {
+      signal?.throwIfAborted();
       emit({ type: "step_started", runId, caseId, index });
       log.debug("case.step", { index });
 
@@ -431,6 +474,7 @@ async function runCase(ctx: CaseContext): Promise<CaseResult> {
         // call, and a client that held the live array would see facts the
         // decision was not actually made with.
         rememberedFacts: [...notebook],
+        signal,
       });
       const llmDurationMs = Math.round(now() - decideStartedAt);
       emit({ type: "action_decided", runId, caseId, index, action, llmDurationMs });
@@ -541,7 +585,7 @@ async function runCase(ctx: CaseContext): Promise<CaseResult> {
       if (!hasReviewer) {
         throw new Error("Persona review is not configured.");
       }
-      const report = await reviewer({ model, screenshotPath, personas });
+      const report = await reviewer({ model, screenshotPath, personas, signal });
       log.info("case.persona_reviewed", {
         index,
         model,

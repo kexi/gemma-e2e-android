@@ -18,7 +18,7 @@ import Typography from "@mui/material/Typography";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import type { CaseRun, CaseStatus, Run, RunStatus, Step } from "@gemma-e2e/core/schema";
-import { fetchRun, screenshotUrl, videoUrl } from "../api.ts";
+import { cancelRun, fetchRun, screenshotUrl, videoUrl } from "../api.ts";
 import { actionIcon, describeAction, StatusChip } from "../status.tsx";
 import { DeviceLiveView } from "../DeviceLiveView.tsx";
 import { PersonaReviewDetails } from "../PersonaReviewDetails.tsx";
@@ -183,6 +183,8 @@ export function RunPage() {
   const [status, setStatus] = useState<RunStatus | null>(null);
   const [reason, setReason] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [isCancelling, setIsCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState<string | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const navigate = useDirectionalNavigate();
   const { t, locale } = useI18n();
@@ -204,6 +206,8 @@ export function RunPage() {
     setStatus(null);
     setReason(null);
     setError(null);
+    setIsCancelling(false);
+    setCancelError(null);
 
     let cancelled = false;
 
@@ -287,6 +291,19 @@ export function RunPage() {
     headingRef.current?.focus();
   }, [run?.id]);
 
+  // Stays in the cancelling state once the server has taken the request: the
+  // run ends a moment later, and its event is what removes the button.
+  async function cancel(runId: string) {
+    setIsCancelling(true);
+    setCancelError(null);
+    try {
+      await cancelRun(runId);
+    } catch (cause) {
+      setIsCancelling(false);
+      setCancelError(cause instanceof Error ? cause.message : String(cause));
+    }
+  }
+
   const isRunning = status === "running";
   const isQueued = status === "queued";
   const ordered = [...cases.values()].sort((a, b) => a.order - b.order);
@@ -323,11 +340,26 @@ export function RunPage() {
             {run.title}
           </Typography>
           {status !== null && <StatusChip status={status} />}
+          {(isRunning || isQueued) && (
+            <Button
+              size="small"
+              color="error"
+              disabled={isCancelling}
+              onClick={() => void cancel(run.id)}
+            >
+              {isCancelling ? t.run.cancelling : t.run.cancel}
+            </Button>
+          )}
         </Stack>
         <Typography variant="caption" color="text.secondary">
           {run.scenarioId} · {t.common.caseCount(ordered.length)} ·{" "}
           {t.run.started(formatDateTime(run.startedAt, locale))}
         </Typography>
+        {cancelError !== null && (
+          <Alert severity="error" sx={{ mt: 2 }}>
+            {t.run.cancelFailed(cancelError)}
+          </Alert>
+        )}
         {reason !== null && (
           <Alert severity={status === "passed" ? "success" : "warning"} sx={{ mt: 2 }}>
             {reason}

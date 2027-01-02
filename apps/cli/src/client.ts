@@ -175,6 +175,14 @@ export class ApiClient {
     });
   }
 
+  cancelRun(id: string): Promise<{ runId: string }> {
+    return this.#json(`/api/runs/${encodeURIComponent(id)}/cancel`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+  }
+
   listModels(): Promise<{ models: ModelInfo[] }> {
     return this.#json("/api/models");
   }

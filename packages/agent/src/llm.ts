@@ -1,6 +1,7 @@
 import { type Genkit, genkit, z } from "genkit";
 import { openAICompatible } from "@genkit-ai/compat-oai";
 import { type Action, ActionSchema, type UiFormat } from "@gemma-e2e/core";
+import { abortable } from "./abortable.ts";
 import { errorFields, type Logger, noopLogger } from "@gemma-e2e/logger";
 
 export interface DecideInput {
@@ -13,6 +14,8 @@ export interface DecideInput {
    * in the prompt on step 40.
    */
   rememberedFacts?: readonly string[] | undefined;
+  /** Gives the decision up, e.g. because the run was cancelled. */
+  signal?: AbortSignal | undefined;
 }
 
 /** The one thing the agent loop needs from a model: the next move. */
@@ -447,9 +450,16 @@ export class GenkitLlm implements Llm {
         reject(error);
       }, this.#timeoutMs);
     });
+    const signal =
+      input.signal === undefined
+        ? controller.signal
+        : AbortSignal.any([controller.signal, input.signal]);
 
     try {
-      return await Promise.race([this.#decideWithRetries(input, controller.signal), deadline]);
+      return await abortable(
+        Promise.race([this.#decideWithRetries(input, signal), deadline]),
+        input.signal,
+      );
     } finally {
       clearTimeout(timer);
     }

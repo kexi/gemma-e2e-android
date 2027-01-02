@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { AdbClient } from "@gemma-e2e/adb";
 import { CdpClient, type CdpSession, DEFAULT_DEBUGGING_PORT, endpointOf } from "@gemma-e2e/cdp";
 import {
+  CANCELLED_REASON,
   CdpRecorder,
   createDriverResolver,
   createGenkitLlmFactory,
@@ -180,7 +181,7 @@ const openDriver = createDriverResolver({
 // verdict would mean anything, so single and batch requests both go through
 // here rather than the batch path getting its own serialisation.
 const queue = new RunQueue({
-  execute: async ({ runId, scenario, onEvent }) => {
+  execute: async ({ runId, scenario, onEvent }, signal) => {
     try {
       await runScenario(scenario, {
         openDriver,
@@ -193,6 +194,7 @@ const queue = new RunQueue({
         runId,
         onEvent,
         logger,
+        signal,
       });
     } catch (error: unknown) {
       logger.error("run.crashed", { runId, ...errorFields(error) });
@@ -232,6 +234,30 @@ async function startRun({ runId, scenario, onEvent }: StartRunInput): Promise<vo
   queue.enqueue({ runId, scenario, onEvent });
 }
 
+/**
+ * Cancels a run through the queue.
+ *
+ * A run taken out before it started has nobody left to close it, so that is
+ * done here; one that was running reports its own end.
+ */
+async function cancelRun(runId: string): Promise<boolean> {
+  const outcome = queue.cancel(runId);
+  if (outcome === null) {
+    return false;
+  }
+
+  if (outcome.kind === "removed") {
+    await store.finishRun(runId, { status: "error", verdictReason: CANCELLED_REASON });
+    outcome.job.onEvent({
+      type: "run_finished",
+      runId,
+      status: "error",
+      reason: CANCELLED_REASON,
+    });
+  }
+  return true;
+}
+
 const isProduction = await Bun.file(join(clientDir, "index.html")).exists();
 
 // Both are attached, and the page picks. Neither costs anything until it is
@@ -251,6 +277,7 @@ const app = createApp({
   store,
   scenariosDir,
   startRun,
+  cancelRun,
   screenshotsDir,
   videosDir,
   logger,

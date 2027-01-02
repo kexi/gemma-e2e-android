@@ -192,6 +192,7 @@ gemma-e2e run start --prompt "buy a coffee" --title Coffee
 gemma-e2e run list                       # 直近の run
 gemma-e2e run get <runId>                # 1 つの run とそのケース・ステップ
 gemma-e2e run watch <runId>              # 実行中の run を追跡
+gemma-e2e run cancel <runId>             # 待機中・実行中の run を止める
 
 gemma-e2e models                         # LLM エンドポイントが提供するモデル
 gemma-e2e device                         # エミュレータの状態

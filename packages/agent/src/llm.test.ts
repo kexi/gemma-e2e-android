@@ -223,6 +223,21 @@ describe("GenkitLlm deadline", () => {
     expect(calls).toBe(1);
   });
 
+  test("gives up at once when the caller does, and passes that on to the request", async () => {
+    const cancel = new AbortController();
+    let signal: AbortSignal | undefined;
+    const llm = new GenkitLlm({
+      generate: (request) => {
+        signal = request.signal;
+        queueMicrotask(() => cancel.abort(new Error("cancelled")));
+        return new Promise(() => {});
+      },
+    });
+
+    await expect(llm.decide({ ...input, signal: cancel.signal })).rejects.toThrow("cancelled");
+    expect(signal?.aborted).toBe(true);
+  });
+
   test("gives up even when the client ignores the signal", async () => {
     const llm = new GenkitLlm({ timeoutMs: 20, generate: () => new Promise(() => {}) });
 

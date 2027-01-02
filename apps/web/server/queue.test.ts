@@ -136,35 +136,50 @@ describe("RunQueue", () => {
     queue.enqueue(job("run-c"));
     await first.started;
 
-    expect(queue.cancel("run-b")).toBe(true);
+    const outcome = queue.cancel("run-b");
+    expect(outcome?.kind === "removed" && outcome.job.runId).toBe("run-b");
     first.release();
     await settle();
 
     expect(executed).toEqual(["run-a", "run-c"]);
   });
 
-  test("refuses to cancel the running job, because a run cannot be interrupted", async () => {
+  test("asks the running job to stop, and starts the next only once it has", async () => {
     const first = gate();
-    const execute: ExecuteRun = async () => {
-      first.markStarted();
-      await first.wait;
+    const executed: string[] = [];
+    let signal: AbortSignal | undefined;
+    const execute: ExecuteRun = async (accepted, given) => {
+      executed.push(accepted.runId);
+      const isFirst = accepted.runId === "run-a";
+      if (isFirst) {
+        signal = given;
+        first.markStarted();
+        await first.wait;
+      } else {
+        expect(given.aborted).toBe(false);
+      }
     };
     const queue = new RunQueue({ execute });
 
     queue.enqueue(job("run-a"));
+    queue.enqueue(job("run-b"));
     await first.started;
 
-    expect(queue.activeRunId()).toBe("run-a");
-    expect(queue.cancel("run-a")).toBe(false);
+    expect(queue.cancel("run-a")).toEqual({ kind: "stopping" });
+    expect(signal?.aborted).toBe(true);
+    await settle();
+    expect(executed).toEqual(["run-a"]);
 
     first.release();
     await settle();
+    expect(executed).toEqual(["run-a", "run-b"]);
+    expect(queue.cancel("run-a")).toBeNull();
   });
 
   test("cancelling an id the queue never had reports that nothing was removed", () => {
     const queue = new RunQueue({ execute: async () => {} });
 
-    expect(queue.cancel("run-unknown")).toBe(false);
+    expect(queue.cancel("run-unknown")).toBeNull();
   });
 
   test("reports the waiting jobs without the one currently running", async () => {
