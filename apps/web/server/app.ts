@@ -106,7 +106,9 @@ const AD_HOC_SCENARIO_ID = "ad-hoc";
 const AD_HOC_CASE_ID = "ad-hoc";
 const AD_HOC_MAX_STEPS = 20;
 /** A scenario id is also a filename, so it may not carry a path separator. */
-const SCENARIO_ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
+const SCENARIO_ID_PATTERN = /^[a-z0-9][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)*$/;
+const SCENARIO_ID_ERROR =
+  "id must be lowercase letters, digits and hyphens, in parts joined by single dots";
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.trim() !== "";
@@ -232,11 +234,11 @@ export function createApp(deps: AppDeps) {
     }
 
     const scenario = parsed.data;
-    // The id becomes a filename, so it is held to the same slug rule as a case
-    // id rather than the schema's looser "non-empty string".
-    const isSlug = SCENARIO_ID_PATTERN.test(scenario.id);
-    if (!isSlug) {
-      return c.json({ error: "id must be a lowercase slug (a-z, 0-9, hyphen)" }, 400);
+    // The id becomes a filename, so it is held to a stricter rule than the
+    // schema's "non-empty string".
+    const isSafeId = SCENARIO_ID_PATTERN.test(scenario.id);
+    if (!isSafeId) {
+      return c.json({ error: SCENARIO_ID_ERROR }, 400);
     }
 
     const duplicate = findDuplicateCaseId(scenario);
@@ -304,9 +306,9 @@ export function createApp(deps: AppDeps) {
     }
 
     const scenario = parsed.data;
-    const isSlug = SCENARIO_ID_PATTERN.test(scenario.id);
-    if (!isSlug) {
-      return c.json({ error: "id must be a lowercase slug (a-z, 0-9, hyphen)" }, 400);
+    const isSafeId = SCENARIO_ID_PATTERN.test(scenario.id);
+    if (!isSafeId) {
+      return c.json({ error: SCENARIO_ID_ERROR }, 400);
     }
 
     const duplicate = findDuplicateCaseId(scenario);
@@ -348,12 +350,12 @@ export function createApp(deps: AppDeps) {
   // came from does not make that history untrue.
   app.delete("/api/scenarios/:id", async (c) => {
     const id = c.req.param("id");
-    // Same slug rule as POST and PUT, and for the same reason: the id is the
+    // Same rule as POST and PUT, and for the same reason: the id is the
     // filename, so anything with a separator in it could unlink a file outside
     // `scenarios/`.
-    const isSlug = SCENARIO_ID_PATTERN.test(id);
-    if (!isSlug) {
-      return c.json({ error: "id must be a lowercase slug (a-z, 0-9, hyphen)" }, 400);
+    const isSafeId = SCENARIO_ID_PATTERN.test(id);
+    if (!isSafeId) {
+      return c.json({ error: SCENARIO_ID_ERROR }, 400);
     }
 
     const path = await findScenarioPath(deps.scenariosDir, id);

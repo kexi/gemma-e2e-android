@@ -43,8 +43,13 @@ export function uiFormatFieldOf(choice: string): { uiFormat?: UiFormat } {
   return isFormat ? { uiFormat: choice } : {};
 }
 
-/** Mirrors the server's slug rule so the browser can refuse it first. */
-const SLUG_PATTERN = "[a-z0-9][a-z0-9-]*";
+/**
+ * Mirror the server's rules so the browser can refuse a value first. The hyphen
+ * is escaped because browsers compile `pattern` with the `v` flag, which rejects
+ * a bare one in a character class -- and then ignore the attribute altogether.
+ */
+const SLUG_PATTERN = "[a-z0-9][a-z0-9\\-]*";
+const SCENARIO_ID_PATTERN = `${SLUG_PATTERN}(\\.${SLUG_PATTERN})*`;
 
 let nextCaseKey = 0;
 
@@ -522,7 +527,7 @@ export function ScenarioBuilder({ models, scenario, onSaved }: ScenarioBuilderPr
                   setIdIsCustom(true);
                 }}
                 required
-                pattern={SLUG_PATTERN}
+                pattern={SCENARIO_ID_PATTERN}
                 autoComplete="off"
                 aria-describedby={`${dialogId}-id-hint`}
                 readOnly={isEditing}

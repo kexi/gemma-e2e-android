@@ -227,8 +227,10 @@ const en = {
     tagsInvalid: "Use lowercase letters, digits and hyphens, separated by commas.",
     fileName: "File name",
     fileNameFixed: "The file name is the id, so it cannot be changed here.",
-    fileNameHint: "Lowercase letters, digits and hyphens. Becomes scenarios/<id>.yaml.",
-    fileNameInvalid: "Use lowercase letters, digits and hyphens, e.g. “checkout-flow”.",
+    fileNameHint:
+      "Lowercase letters, digits and hyphens, with single dots between parts. Becomes scenarios/<id>.yaml.",
+    fileNameInvalid:
+      "Use lowercase letters, digits and hyphens, e.g. “checkout-flow” or “checkout.web”.",
     platform: "Platform",
     appPackage: "App package",
     activity: "Activity",
@@ -470,8 +472,10 @@ const ja: Messages = {
     tagsInvalid: "英小文字・数字・ハイフンをカンマで区切って入力してください。",
     fileName: "ファイル名",
     fileNameFixed: "ファイル名は ID を兼ねるため、ここでは変更できません。",
-    fileNameHint: "英小文字・数字・ハイフンが使えます。scenarios/<id>.yaml になります。",
-    fileNameInvalid: "英小文字・数字・ハイフンで入力してください（例:「checkout-flow」）。",
+    fileNameHint:
+      "英小文字・数字・ハイフンと、区切りのドットが使えます。scenarios/<id>.yaml になります。",
+    fileNameInvalid:
+      "英小文字・数字・ハイフンで入力してください（例:「checkout-flow」「checkout.web」）。",
     platform: "プラットフォーム",
     appPackage: "アプリのパッケージ",
     activity: "アクティビティ",
