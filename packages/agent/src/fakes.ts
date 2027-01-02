@@ -3,6 +3,7 @@ import type {
   PersonaReview,
   CaseRun,
   CaseStatus,
+  Check,
   KeyName,
   Run,
   RunStatus,
@@ -397,6 +398,7 @@ export class FakeStore implements StoreLike {
       status: CaseStatus;
       verdictReason?: string | null;
       videoPath?: string | null | undefined;
+      checks?: Check[] | undefined;
     },
   ): Promise<void> {
     const caseRun = this.#requireCase(runId, caseId);
@@ -404,6 +406,9 @@ export class FakeStore implements StoreLike {
     caseRun.verdictReason = input.verdictReason ?? null;
     caseRun.finishedAt = new Date().toISOString();
     caseRun.videoPath = input.videoPath ?? null;
+    if (input.checks !== undefined) {
+      caseRun.checks = input.checks;
+    }
   }
 
   async finishRun(

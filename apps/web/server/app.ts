@@ -722,6 +722,7 @@ export function createApp(deps: AppDeps) {
                 status: caseRun.status,
                 reason: caseRun.verdictReason,
                 videoPath: caseRun.videoPath,
+                checks: caseRun.checks,
               }),
             });
           }

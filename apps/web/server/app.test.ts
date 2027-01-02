@@ -390,6 +390,24 @@ describe("PUT /api/scenarios/:id", () => {
     expect(await readFile(join(scenariosDir, "login.yaml"), "utf8")).toBe(LOGIN_YAML);
   });
 
+  test("writes a case's expectations to the file", async () => {
+    const expectations = [
+      { id: "cartTotal", text: "$18.00" },
+      { text: "Error", absent: true },
+    ];
+    const body = {
+      ...EDITED_LOGIN,
+      cases: [{ id: "valid", prompt: "Log in", expect: expectations }],
+    };
+    expect((await put("login", body)).status).toBe(200);
+
+    const listed = (await (await harness().request("/api/scenarios")).json()) as {
+      scenarios: Scenario[];
+    };
+    const edited = listed.scenarios.find((one) => one.id === "login");
+    expect(edited?.cases[0]?.expect).toEqual(expectations);
+  });
+
   test("round-trips visual personas and case disable through YAML edits", async () => {
     const personaReview = {
       personas: [{ id: "near-text", label: "老眼", description: "小さい文字を見分けにくい" }],
@@ -1045,6 +1063,15 @@ describe("GET /api/runs/:id/events", () => {
     expect(events.find((e) => e.type === "case_finished")).toMatchObject({
       videoPath: "/var/videos/run-1/valid.mp4",
     });
+  });
+
+  test("replays what the checks came to", async () => {
+    const checks = [{ expectation: { text: "Order placed" }, met: false }];
+    store.add(run({ cases: [caseRun({ checks, steps: [step(0)] })] }));
+
+    const events = await collectSse(await harness().request("/api/runs/run-1/events"));
+
+    expect(events.find((e) => e.type === "case_finished")).toMatchObject({ checks });
   });
 
   test("tags every replayed per-case event with its caseId", async () => {

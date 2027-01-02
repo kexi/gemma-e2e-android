@@ -6,6 +6,7 @@ import {
   type CaseRun,
   CaseRunSchema,
   type CaseStatus,
+  type Check,
   type PersonaReview,
   PersonaReviewSchema,
   type Run,
@@ -138,6 +139,8 @@ export interface FinishCaseInput extends Omit<FinishInput, "status"> {
   status: CaseStatus;
   /** Written only when recording produced a file; omitted leaves it null. */
   videoPath?: string | null | undefined;
+  /** Omitted when nothing was checked. */
+  checks?: Check[] | undefined;
 }
 
 export interface StoreOptions {
@@ -389,6 +392,7 @@ export class Store {
       verdictReason: input.verdictReason ?? null,
       finishedAt: new Date().toISOString(),
       videoPath: input.videoPath ?? null,
+      ...(input.checks === undefined ? {} : { checks: input.checks }),
     });
   }
 
@@ -563,6 +567,7 @@ function toCaseDoc(caseRun: CaseRun): CaseDoc {
     startedAt: caseRun.startedAt,
     finishedAt: caseRun.finishedAt,
     videoPath: caseRun.videoPath,
+    ...(caseRun.checks === undefined ? {} : { checks: caseRun.checks }),
   };
 }
 
