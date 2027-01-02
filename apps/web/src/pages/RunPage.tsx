@@ -17,14 +17,23 @@ import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
+import ReplayIcon from "@mui/icons-material/Replay";
 import type { CaseRun, CaseStatus, Check, Run, RunStatus, Step } from "@gemma-e2e/core/schema";
-import { cancelRun, fetchRun, screenshotUrl, videoUrl } from "../api.ts";
+import {
+  cancelRun,
+  createRun,
+  type CreateRunRequest,
+  fetchRun,
+  screenshotUrl,
+  videoUrl,
+} from "../api.ts";
 import { actionIcon, describeAction, StatusChip } from "../status.tsx";
 import { CheckList } from "../CheckList.tsx";
 import { DeviceLiveView } from "../DeviceLiveView.tsx";
 import { PersonaReviewDetails } from "../PersonaReviewDetails.tsx";
 import { formatDateTime, formatTime } from "../i18n.ts";
 import { useI18n } from "../I18nProvider.tsx";
+import { rerunRequest } from "../rerun.ts";
 import { nextRunStatus, type StatusSignal } from "../runStatus.ts";
 import { useDevicePlatform } from "../useDevicePlatform.ts";
 import { UiTreeDetails } from "../UiTreeDetails.tsx";
@@ -188,6 +197,8 @@ export function RunPage() {
   const [error, setError] = useState<string | null>(null);
   const [isCancelling, setIsCancelling] = useState(false);
   const [cancelError, setCancelError] = useState<string | null>(null);
+  const [isStarting, setIsStarting] = useState(false);
+  const [startError, setStartError] = useState<string | null>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const navigate = useDirectionalNavigate();
   const { t, locale } = useI18n();
@@ -211,6 +222,8 @@ export function RunPage() {
     setError(null);
     setIsCancelling(false);
     setCancelError(null);
+    setIsStarting(false);
+    setStartError(null);
 
     let cancelled = false;
 
@@ -307,6 +320,18 @@ export function RunPage() {
     }
   }
 
+  async function runAgain(request: CreateRunRequest) {
+    setIsStarting(true);
+    setStartError(null);
+    try {
+      const { runId } = await createRun(request);
+      navigate(`/runs/${runId}`, "forward");
+    } catch (cause) {
+      setIsStarting(false);
+      setStartError(cause instanceof Error ? cause.message : String(cause));
+    }
+  }
+
   const isRunning = status === "running";
   const isQueued = status === "queued";
   const ordered = [...cases.values()].sort((a, b) => a.order - b.order);
@@ -326,6 +351,9 @@ export function RunPage() {
   if (run === null) {
     return <CircularProgress size={24} />;
   }
+
+  const isOver = !isRunning && !isQueued;
+  const again = isOver ? rerunRequest(run, ordered) : null;
 
   return (
     <Stack spacing={3}>
@@ -353,6 +381,16 @@ export function RunPage() {
               {isCancelling ? t.run.cancelling : t.run.cancel}
             </Button>
           )}
+          {again !== null && (
+            <Button
+              size="small"
+              startIcon={<ReplayIcon />}
+              disabled={isStarting}
+              onClick={() => void runAgain(again)}
+            >
+              {t.run.runAgain}
+            </Button>
+          )}
         </Stack>
         <Typography variant="caption" color="text.secondary">
           {run.scenarioId} · {t.common.caseCount(ordered.length)} ·{" "}
@@ -361,6 +399,11 @@ export function RunPage() {
         {cancelError !== null && (
           <Alert severity="error" sx={{ mt: 2 }}>
             {t.run.cancelFailed(cancelError)}
+          </Alert>
+        )}
+        {startError !== null && (
+          <Alert severity="error" sx={{ mt: 2 }}>
+            {t.run.runAgainFailed(startError)}
           </Alert>
         )}
         {reason !== null && (

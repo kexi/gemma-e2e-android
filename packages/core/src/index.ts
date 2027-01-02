@@ -13,6 +13,7 @@ export {
   ActionSchema,
   AndroidTargetSchema,
   BoundsSchema,
+  AD_HOC_SCENARIO_ID,
   CaseRunSchema,
   CaseStatusSchema,
   CheckSchema,

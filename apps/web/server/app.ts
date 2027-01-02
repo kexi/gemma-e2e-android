@@ -16,6 +16,7 @@ import {
   type YAMLMap as YamlMap,
 } from "yaml";
 import {
+  AD_HOC_SCENARIO_ID,
   findScenarioPath,
   loadScenariosDir,
   type Run,
@@ -103,7 +104,6 @@ interface CreateRunBody {
   model?: unknown;
 }
 
-const AD_HOC_SCENARIO_ID = "ad-hoc";
 const AD_HOC_CASE_ID = "ad-hoc";
 const AD_HOC_MAX_STEPS = 20;
 /** A scenario id is also a filename, so it may not carry a path separator. */
