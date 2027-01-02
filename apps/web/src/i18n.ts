@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { PersonaFinding, UiFormat } from "@gemma-e2e/core/schema";
+import type { Expectation, PersonaFinding, UiFormat } from "@gemma-e2e/core/schema";
 
 /**
  * The dashboard's two languages and every string it renders in them.
@@ -32,6 +32,18 @@ export type Code = (text: string) => ReactNode;
 
 function plural(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
+}
+
+/** The conditions of an expectation, each in the locale's own words, in a fixed order. */
+function conditionsOf(
+  { text, pattern, id }: Expectation,
+  words: { text: string; pattern: string; id: string },
+): string[] {
+  return [
+    ...(text === undefined ? [] : [`${words.text} “${text}”`]),
+    ...(pattern === undefined ? [] : [`${words.pattern} /${pattern}/`]),
+    ...(id === undefined ? [] : [`${words.id} ${id}`]),
+  ];
 }
 
 const en = {
@@ -126,6 +138,16 @@ const en = {
     stepScreenshotAlt: (number: number) => `Step ${number}: after action`,
     noSteps: "No steps yet.",
     uiFormat: { text: "Screen: text", xml: "Screen: XML" } satisfies Record<UiFormat, string>,
+  },
+  checks: {
+    heading: "Checks on the final screen",
+    met: "Met",
+    unmet: "Not met",
+    describe: (expectation: Expectation): string => {
+      const words = { text: "text", pattern: "pattern", id: "id" };
+      const conditions = conditionsOf(expectation, words).join(" with ");
+      return expectation.absent === true ? `Not shown: ${conditions}` : `Shown: ${conditions}`;
+    },
   },
   uiTree: {
     summary: (lines: number) => `UI tree (${lines} lines)`,
@@ -228,6 +250,16 @@ const en = {
     uiFormatText: "Text (compact)",
     uiFormatXml: "XML (full tree)",
     maxSteps: "Max steps",
+    expect: "Checks on the final screen",
+    expectHint:
+      "Checked by code when the agent says the case passed; if any is not met, the case fails. Conditions in one check must hold on the same element. Without checks, the agent's word decides.",
+    expectText: "Contains text",
+    expectPattern: "Matches pattern",
+    expectId: "Element id",
+    expectAbsent: "Must not be on screen",
+    expectLegend: (number: number) => `Check ${number}`,
+    addExpect: "Add check",
+    removeExpect: (number: number) => `Remove check ${number}`,
     addCase: "Add case",
     saving: "Saving…",
     saveChanges: "Save changes",
@@ -349,6 +381,18 @@ const ja: Messages = {
     noSteps: "まだステップはありません。",
     uiFormat: { text: "画面: テキスト", xml: "画面: XML" },
   },
+  checks: {
+    heading: "最終画面のチェック",
+    met: "満たした",
+    unmet: "満たしていない",
+    describe: (expectation) => {
+      const words = { text: "テキスト", pattern: "正規表現", id: "ID" };
+      const conditions = conditionsOf(expectation, words).join("、");
+      return expectation.absent === true
+        ? `表示されていない: ${conditions}`
+        : `表示されている: ${conditions}`;
+    },
+  },
   uiTree: {
     summary: (lines) => `UI ツリー（${lines} 行）`,
   },
@@ -449,6 +493,16 @@ const ja: Messages = {
     uiFormatText: "テキスト（簡約）",
     uiFormatXml: "XML（全ノード）",
     maxSteps: "最大ステップ数",
+    expect: "最終画面のチェック",
+    expectHint:
+      "エージェントが合格と判断したときに、プログラムが画面を確認します。1 つでも満たさなければ不合格です。1 つのチェックに複数の条件を書くと、同じ要素がすべてを満たす必要があります。チェックがなければ、エージェントの判断だけで決まります。",
+    expectText: "含まれるテキスト",
+    expectPattern: "一致する正規表現",
+    expectId: "要素の ID",
+    expectAbsent: "画面に表示されていないこと",
+    expectLegend: (number) => `チェック ${number}`,
+    addExpect: "チェックを追加",
+    removeExpect: (number) => `チェック ${number} を削除`,
     addCase: "ケースを追加",
     saving: "保存中…",
     saveChanges: "変更を保存",

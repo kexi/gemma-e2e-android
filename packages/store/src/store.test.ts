@@ -438,6 +438,21 @@ describeWithFirestore("Store", () => {
       expect((await store.getRun(runId))?.cases[0]?.videoPath).toBe("/var/videos/run/valid.mp4");
     });
 
+    test("stores what the checks came to", async () => {
+      await seedRun();
+      await seedCase();
+      const checks = [{ expectation: { text: "Order placed" }, met: false }];
+      await store.finishCase(runId, "valid", { status: "failed", checks });
+      expect((await store.getRun(runId))?.cases[0]?.checks).toEqual(checks);
+    });
+
+    test("stores no checks field when nothing was checked", async () => {
+      await seedRun();
+      await seedCase();
+      await store.finishCase(runId, "valid", { status: "passed" });
+      expect((await store.getRun(runId))?.cases[0]).not.toHaveProperty("checks");
+    });
+
     test("leaves videoPath null when the case was not recorded", async () => {
       await seedRun();
       await seedCase();

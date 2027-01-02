@@ -9,6 +9,8 @@ import type {
   UiFormat,
   WebTarget,
 } from "@gemma-e2e/core/schema";
+import { ExpectationEditor } from "./ExpectationEditor.tsx";
+import { draftOfExpectation, expectFieldOf, type ExpectationDraft } from "./expectationDraft.ts";
 import { PersonaReviewSettingsEditor } from "./PersonaReviewSettingsEditor.tsx";
 import {
   createScenario,
@@ -63,6 +65,7 @@ interface CaseDraft {
    * would delete it on save -- silently, since the form never showed it.
    */
   target?: Target | undefined;
+  expect: ExpectationDraft[];
   maxSteps: string;
 }
 
@@ -75,6 +78,7 @@ function emptyCase(): CaseDraft {
     prompt: "",
     model: SERVER_DEFAULT,
     uiFormat: SERVER_DEFAULT,
+    expect: [],
     maxSteps: "20",
   };
 }
@@ -155,6 +159,7 @@ export function draftOf(scenario: Scenario): Draft {
         model: one.model ?? SERVER_DEFAULT,
         uiFormat: uiFormatChoiceOf(one.uiFormat),
         ...(one.target === undefined ? {} : { target: one.target }),
+        expect: (one.expect ?? []).map((each) => draftOfExpectation(each)),
         maxSteps: String(one.maxSteps),
       };
     }),
@@ -379,6 +384,7 @@ export function ScenarioBuilder({ models, scenario, onSaved }: ScenarioBuilderPr
         // Sent back as it arrived: this form cannot edit a case's target, so
         // omitting it would delete an override the user never saw.
         ...(one.target === undefined ? {} : { target: one.target }),
+        ...expectFieldOf(one.expect),
         ...(one.maxSteps.trim() === "" ? {} : { maxSteps: Number(one.maxSteps) }),
       })),
     };
@@ -680,6 +686,11 @@ export function ScenarioBuilder({ models, scenario, onSaved }: ScenarioBuilderPr
                   <span aria-hidden="true">❌</span> {t.builder.promptRequired}
                 </p>
               </div>
+
+              <ExpectationEditor
+                value={one.expect}
+                onChange={(value) => updateCase(one.key, { expect: value })}
+              />
 
               <PersonaReviewSettingsEditor
                 value={one.personaReview}

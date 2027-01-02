@@ -20,7 +20,7 @@ A **test case** is one natural-language goal that earns one verdict. A
    Scenario (scenarios/login.yaml)
    ├─ id, title, target?, model?
    └─ cases: TestCase[]            (at least one, run in order)
-      ├─ TestCase { id (slug), title?, prompt, model?, target?, maxSteps=20 }
+      ├─ TestCase { id (slug), title?, prompt, model?, target?, expect?, maxSteps=20 }
       └─ TestCase { … }
 
    Target = { platform: "android", package, activity? }
@@ -30,7 +30,7 @@ A **test case** is one natural-language goal that earns one verdict. A
 
    Run  { id, scenarioId, title, status, verdictReason, startedAt, finishedAt }
    └─ CaseRun { caseId, order, title, prompt, model, status, verdictReason,
-      │          videoPath, … }
+      │          videoPath, checks?, … }
       └─ Step { index, action, uiText, screenshotPath, note, createdAt }
 ```
 

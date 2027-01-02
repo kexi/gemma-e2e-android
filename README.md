@@ -30,6 +30,48 @@ Both platforms produce the same `UiNode` tree, so the serializer the model
 reads, the action vocabulary it answers in, and the prompt behind it are one
 implementation rather than two.
 
+## Checking the verdict by code
+
+By default a case passes when the model says it did. A model can be wrong about
+that, so a case may also state what its final screen must show, under `expect:`.
+
+```yaml
+cases:
+  - id: add-to-cart
+    prompt: Add the "Yirgacheffe" bean to the cart and open the cart.
+    expect:
+      - id: cartTotal
+        text: $18.00
+      - pattern: ^Qty \d+
+      - text: Your cart is empty
+        absent: true
+```
+
+| Key | Meaning |
+| --- | --- |
+| `text` | part of an element's text or content description; case matters |
+| `pattern` | a JavaScript regular expression tried against the same two strings |
+| `id` | the element's whole resource id (Android, package prefix optional) or DOM id |
+| `absent: true` | no element on screen may match |
+
+Conditions in one entry must hold on the same element, and every entry must be
+met. The check runs on the screen the model finished on, after its verdict:
+
+| Model | Checks | Case |
+| --- | --- | --- |
+| passed | all met | passed |
+| passed | any not met | **failed**, naming what was missing |
+| failed | either way | failed |
+
+The model is not told about the checks. They see one element at a time, so a
+label and a value drawn as separate elements need an entry each, and they see
+only what is on screen, so scrolled-away content does not count. `absent` is
+also met by a blank screen; pair it with something that must be there. Nothing
+is checked when a case ends without a verdict, such as when it runs out of steps.
+
+The run page and `gemma-e2e run get` list each check and its result. The
+scenario editor has a **Checks on the final screen** section in every case.
+
 ## Persona review
 
 Persona review looks at each step's screenshot through the eyes of the people

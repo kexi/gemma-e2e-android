@@ -5,6 +5,7 @@ import type {
   PersonaReview,
   CaseRun,
   CaseStatus,
+  Check,
   Run,
   RunStatus,
   Scenario,
@@ -13,7 +14,9 @@ import type {
   UiFormat,
 } from "@gemma-e2e/core";
 import {
+  checkExpectations,
   DEFAULT_UI_FORMAT,
+  describeExpectation,
   resolvePersonaReview,
   resolveModel,
   resolveTarget,
@@ -73,6 +76,7 @@ export interface StoreLike {
       status: CaseStatus;
       verdictReason?: string | null;
       videoPath?: string | null | undefined;
+      checks?: Check[] | undefined;
     },
   ): Promise<void>;
   finishRun(
@@ -118,6 +122,8 @@ export type RunEvent =
       status: CaseStatus;
       reason: string | null;
       videoPath: string | null;
+      /** Absent when the case has no `expect` or ended before it was checked. */
+      checks?: Check[] | undefined;
     }
   | { type: "run_finished"; runId: string; status: RunStatus; reason: string | null };
 
@@ -239,6 +245,12 @@ class LoopDetector {
     this.#previousKey = key;
     return this.#repeats;
   }
+}
+
+/** Says what the screen lacked first, then what the model claimed about it. */
+function contradictionReason(unmet: Check[], modelReason: string): string {
+  const list = unmet.map((check) => describeExpectation(check.expectation)).join("; ");
+  return `the final screen did not meet: ${list} (the model reported passed: ${modelReason})`;
 }
 
 function resolveRef(refs: Map<number, UiRef>, ref: number): UiRef {
@@ -389,6 +401,7 @@ async function runCase(ctx: CaseContext): Promise<CaseResult> {
   let reason: string | null = null;
   let index = 0;
   let videoPath: string | null = null;
+  let checks: Check[] | undefined;
 
   // Opened inside the same try that guards the steps: a browser that will not
   // start is a failure of this case, not of the run, and the cases after it
@@ -432,8 +445,8 @@ async function runCase(ctx: CaseContext): Promise<CaseResult> {
     await closeQuietly(session, log);
   }
 
-  await store.finishCase(runId, caseId, { status, verdictReason: reason, videoPath });
-  emit({ type: "case_finished", runId, caseId, status, reason, videoPath });
+  await store.finishCase(runId, caseId, { status, verdictReason: reason, videoPath, checks });
+  emit({ type: "case_finished", runId, caseId, status, reason, videoPath, checks });
   log.info("case.finished", { status, reason, steps: index, videoPath });
 
   return { caseId, status, reason, steps: index, videoPath };
@@ -558,6 +571,27 @@ async function runCase(ctx: CaseContext): Promise<CaseResult> {
       if (isFinish) {
         status = action.verdict;
         reason = action.reason;
+        // Checked on the tree the model judged, not a fresh one: a message that
+        // has since faded would fail a correct verdict, and the step's stored
+        // `uiText` would not show why.
+        checks =
+          testCase.expect === undefined ? undefined : checkExpectations(tree, testCase.expect);
+        const unmet = (checks ?? []).filter((check) => !check.met);
+        // Only ever lowers a verdict: expectations can hold on a screen where
+        // the goal was still missed, so they do not outvote a "failed".
+        const isContradicted = status === "passed" && unmet.length > 0;
+        if (isContradicted) {
+          status = "failed";
+          reason = contradictionReason(unmet, action.reason);
+        }
+        if (checks !== undefined) {
+          log.info("case.checked", {
+            index,
+            modelVerdict: action.verdict,
+            checks: checks.length,
+            unmet: unmet.map((check) => describeExpectation(check.expectation)),
+          });
+        }
         break;
       }
     }

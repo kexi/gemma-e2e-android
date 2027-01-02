@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Action } from "@gemma-e2e/core";
+import type { Action, Expectation } from "@gemma-e2e/core";
 import { PersonaReviewSchema } from "@gemma-e2e/core";
 import { createLogger, type LogEvent } from "@gemma-e2e/logger";
 import { CANCELLED_REASON, runScenario, type RunEvent } from "./run.ts";
@@ -1438,5 +1438,78 @@ describe("cancelling a run", () => {
     });
 
     expect(result.status).toBe("passed");
+  });
+});
+
+describe("expectations", () => {
+  const GREETING = { text: "Welcome, Kei" };
+  const TAP: Action = { type: "tap", ref: 1 };
+  const expecting = (...expectations: Expectation[]) =>
+    scenario({ cases: [testCase({ expect: expectations })] });
+
+  test("passes when the model and the screen agree, and records the checks", async () => {
+    const h = harness([TAP, FINISH_PASSED]);
+
+    const result = await runScenario(expecting(GREETING), h.deps);
+
+    const checks = [{ expectation: GREETING, met: true }];
+    expect(result.cases[0]).toMatchObject({ status: "passed", reason: "greeting is visible" });
+    expect(h.store.case("run-1", "logs-in")?.checks).toEqual(checks);
+    expect(h.events.find((event) => event.type === "case_finished")).toMatchObject({ checks });
+  });
+
+  test("fails a case the model passed on a screen that does not meet them", async () => {
+    const h = harness([FINISH_PASSED]);
+
+    const result = await runScenario(expecting(GREETING, { text: "Sign in" }), h.deps);
+
+    expect(result.status).toBe("failed");
+    expect(result.cases[0]?.status).toBe("failed");
+    expect(result.cases[0]?.reason).toBe(
+      'the final screen did not meet: text "Welcome, Kei" (the model reported passed: greeting is visible)',
+    );
+    expect(h.store.case("run-1", "logs-in")?.checks?.map((check) => check.met)).toEqual([
+      false,
+      true,
+    ]);
+  });
+
+  test("does not overturn a model that reported failed", async () => {
+    const h = harness([TAP, FINISH_FAILED]);
+
+    const result = await runScenario(expecting(GREETING), h.deps);
+
+    expect(result.cases[0]).toMatchObject({ status: "failed", reason: "no greeting" });
+    expect(h.store.case("run-1", "logs-in")?.checks?.[0]?.met).toBe(true);
+  });
+
+  test("judges the screen the model finished on, not one that came after", async () => {
+    // Dump 1 is the readiness poll and dump 2 the step; a third would be home.
+    const h = harness([FINISH_PASSED], [LOGIN_XML, LOGIN_XML, HOME_XML]);
+    h.adb.advanceOnDump = true;
+
+    const result = await runScenario(expecting({ text: "Sign in" }), h.deps);
+
+    expect(result.status).toBe("passed");
+  });
+
+  test("records nothing when the case ends without a verdict to check", async () => {
+    const h = harness([TAP]);
+
+    const result = await runScenario(
+      scenario({ cases: [testCase({ expect: [GREETING], maxSteps: 1 })] }),
+      h.deps,
+    );
+
+    expect(result.cases[0]?.reason).toContain("step budget exhausted");
+    expect(h.store.case("run-1", "logs-in")?.checks).toBeUndefined();
+  });
+
+  test("keeps them from the model", async () => {
+    const h = harness([FINISH_PASSED]);
+
+    await runScenario(expecting({ id: "secret-check" }), h.deps);
+
+    expect(JSON.stringify(h.llm.clients[0]?.inputs)).not.toContain("secret-check");
   });
 });

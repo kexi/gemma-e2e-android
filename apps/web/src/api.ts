@@ -1,6 +1,7 @@
 import type {
   PersonaReviewSettings,
   CaseRun,
+  Expectation,
   Run,
   Scenario,
   Step,
@@ -110,6 +111,7 @@ export interface CreateScenarioRequest {
     model?: string;
     uiFormat?: UiFormat;
     target?: Target;
+    expect?: Expectation[];
     maxSteps?: number;
   }[];
 }

@@ -15,9 +15,12 @@ export {
   BoundsSchema,
   CaseRunSchema,
   CaseStatusSchema,
+  CheckSchema,
   collectTags,
   DEFAULT_UI_FORMAT,
+  describeExpectation,
   describeTarget,
+  ExpectationSchema,
   filterByTags,
   isUnsettledRun,
   KeyNameSchema,
@@ -52,6 +55,8 @@ export type {
   Bounds,
   CaseRun,
   CaseStatus,
+  Check,
+  Expectation,
   KeyName,
   Platform,
   Run,
@@ -72,3 +77,5 @@ export { centerOf, serializeAsXml, serializeForLlm, serializeUi } from "./serial
 export type { SerializedUi, UiRef } from "./serialize.ts";
 
 export { findScenarioPath, loadScenario, loadScenariosDir, ScenarioLoadError } from "./scenario.ts";
+
+export { checkExpectations } from "./expect.ts";

@@ -306,6 +306,54 @@ export const StepSchema = z.object({
 
 export type Step = z.infer<typeof StepSchema>;
 
+function isRegExpSource(source: string): boolean {
+  try {
+    return new RegExp(source) instanceof RegExp;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Something the final screen must show, or must not, for a case to pass.
+ *
+ * Every condition given has to hold on one and the same element, so
+ * `{ id: cartTotal, text: "$18.00" }` is not satisfied by a price elsewhere.
+ *
+ * Strict, unlike the schemas around it: an ignored typo here would leave a
+ * weaker check than the author wrote, and the run would pass without saying so.
+ */
+export const ExpectationSchema = z
+  .object({
+    /** Part of an element's text or content description; case matters. */
+    text: z.string().trim().min(1).optional(),
+    /** A JavaScript regular expression tried against the same two strings. */
+    pattern: z
+      .string()
+      .min(1)
+      .refine(isRegExpSource, "must be a valid regular expression")
+      .optional(),
+    /** The whole resource id or DOM id; an Android package prefix may be left off. */
+    id: z.string().trim().min(1).optional(),
+    /** Turns the expectation round: no element may match. */
+    absent: z.boolean().optional(),
+  })
+  .strict()
+  .refine(
+    ({ text, pattern, id }) => text !== undefined || pattern !== undefined || id !== undefined,
+    "needs at least one of `text`, `pattern` or `id`",
+  );
+
+export type Expectation = z.infer<typeof ExpectationSchema>;
+
+/** An expectation and whether the screen the case finished on met it. */
+export const CheckSchema = z.object({
+  expectation: ExpectationSchema,
+  met: z.boolean(),
+});
+
+export type Check = z.infer<typeof CheckSchema>;
+
 /** One case's slice of a run: its own verdict, model, and step timeline. */
 export const CaseRunSchema = z.object({
   runId: z.string(),
@@ -331,6 +379,11 @@ export const CaseRunSchema = z.object({
    * Defaulted so case documents written before recording existed still parse.
    */
   videoPath: z.string().nullable().default(null),
+  /**
+   * What the case's `expect` came to. Absent when it has none, and when the
+   * case ended before the model gave a verdict, since nothing was checked.
+   */
+  checks: z.array(CheckSchema).optional(),
   steps: z.array(StepSchema).default([]),
 });
 
@@ -464,6 +517,11 @@ export const TestCaseSchema = z.preprocess(
     target: TargetSchema.optional(),
     /** Overrides the scenario's personas; an empty list turns the review off. */
     personaReview: PersonaReviewSettingsSchema.optional(),
+    /**
+     * Checked by code against the screen the model finished on. The model is
+     * not told about these, so its verdict stays an independent opinion.
+     */
+    expect: z.array(ExpectationSchema).min(1).optional(),
     // A wrong turn early can otherwise burn tokens indefinitely; every case is
     // bounded even when the scenario file omits a budget.
     maxSteps: z.number().int().positive().default(20),
@@ -614,6 +672,17 @@ export function describeTarget(target: Target): string {
     case "web":
       return target.url;
   }
+}
+
+/** One-line label for an expectation, e.g. `text "Order placed" with id "title"`. */
+export function describeExpectation(expectation: Expectation): string {
+  const { text, pattern, id, absent } = expectation;
+  const conditions = [
+    ...(text === undefined ? [] : [`text ${JSON.stringify(text)}`]),
+    ...(pattern === undefined ? [] : [`pattern /${pattern}/`]),
+    ...(id === undefined ? [] : [`id ${JSON.stringify(id)}`]),
+  ].join(" with ");
+  return absent === true ? `no ${conditions}` : conditions;
 }
 
 /**

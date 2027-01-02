@@ -1,5 +1,5 @@
-import { describeTarget } from "@gemma-e2e/core/schema";
-import type { Action, Run, RunStatus, Scenario } from "@gemma-e2e/core/schema";
+import { describeExpectation, describeTarget } from "@gemma-e2e/core/schema";
+import type { Action, Check, Run, RunStatus, Scenario } from "@gemma-e2e/core/schema";
 import type { DeviceStatus, ModelInfo } from "./client.ts";
 import type { RunEvent } from "./sse.ts";
 
@@ -197,12 +197,21 @@ export function renderRun(run: Run, style: Style): string {
     if (hasCaseReason) {
       lines.push(`  ${style("reason", "dim")}  ${caseRun.verdictReason}`);
     }
+    lines.push(...checkLines(caseRun.checks, style));
     for (const step of caseRun.steps) {
       lines.push(`  ${String(step.index).padStart(3)}  ${describeAction(step.action)}`);
     }
   }
 
   return lines.join("\n");
+}
+
+/** One line per expectation the case was held to; none when it had none. */
+function checkLines(checks: Check[] | undefined, style: Style): string[] {
+  return (checks ?? []).map(({ expectation, met }) => {
+    const mark = met ? style("met", "green") : style("not met", "red");
+    return `  ${style("expect", "dim")}  ${mark}  ${describeExpectation(expectation)}`;
+  });
 }
 
 export function describeAction(action: Action): string {
@@ -249,7 +258,8 @@ export function renderEvent(event: RunEvent, style: Style): string | null {
       return `  ${String(event.step.index).padStart(3)}  ${describeAction(event.step.action)}`;
     case "case_finished": {
       const reason = event.reason === null ? "" : `  ${event.reason}`;
-      return `${style(event.status, statusColor(event.status))}  ${event.caseId}${reason}`;
+      const head = `${style(event.status, statusColor(event.status))}  ${event.caseId}${reason}`;
+      return [head, ...checkLines(event.checks, style)].join("\n");
     }
     case "run_finished": {
       const reason = event.reason === null ? "" : `  ${event.reason}`;
