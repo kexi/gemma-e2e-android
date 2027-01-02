@@ -17,9 +17,10 @@ import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
-import type { CaseRun, CaseStatus, Run, RunStatus, Step } from "@gemma-e2e/core/schema";
+import type { CaseRun, CaseStatus, Check, Run, RunStatus, Step } from "@gemma-e2e/core/schema";
 import { cancelRun, fetchRun, screenshotUrl, videoUrl } from "../api.ts";
 import { actionIcon, describeAction, StatusChip } from "../status.tsx";
+import { CheckList } from "../CheckList.tsx";
 import { DeviceLiveView } from "../DeviceLiveView.tsx";
 import { PersonaReviewDetails } from "../PersonaReviewDetails.tsx";
 import { formatDateTime, formatTime } from "../i18n.ts";
@@ -49,6 +50,7 @@ interface CaseFinished {
   reason: string | null;
   /** Absent on a replayed event from a case recorded before videos existed. */
   videoPath?: string | null;
+  checks?: Check[];
 }
 
 interface RunFinished {
@@ -112,6 +114,7 @@ function finishCase(cases: CaseMap, event: CaseFinished): CaseMap {
     // Kept when the event omits it, so a replay cannot erase a path the
     // initial fetch already supplied.
     videoPath: event.videoPath ?? existing.videoPath,
+    ...(event.checks === undefined ? {} : { checks: event.checks }),
   });
   return next;
 }
@@ -465,6 +468,7 @@ function CaseAccordion({ caseRun, deferred }: { caseRun: CaseRun; deferred: bool
               {caseRun.verdictReason}
             </Alert>
           )}
+          {caseRun.checks !== undefined && <CheckList checks={caseRun.checks} />}
 
           {/* Only once the case is over: scrcpy finalises the mp4 on stop, so a
               player pointed at the file mid-case would find no index to seek by. */}
