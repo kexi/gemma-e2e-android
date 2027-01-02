@@ -1,7 +1,12 @@
 import { loadScenario } from "@gemma-e2e/core";
 import type { Scenario } from "@gemma-e2e/core/schema";
 import { parseCommand, rejectExtraOperands, requireOperand } from "../args.ts";
-import { ApiError, ConnectionError, InvalidServerError } from "../client.ts";
+import {
+  ApiError,
+  ConnectionError,
+  InvalidServerError,
+  type ScenarioFileError,
+} from "../client.ts";
 import { type Context, printJson } from "../context.ts";
 import { EXIT_ERROR, EXIT_OK, type ExitCode } from "../exit-codes.ts";
 import { renderScenario, renderScenarioList } from "../render.ts";
@@ -84,8 +89,16 @@ export async function scenarioCommand(
   }
 }
 
+/** On stderr, so `--json` output stays one document. */
+function reportBrokenFiles(context: Context, errors: ScenarioFileError[] = []): void {
+  for (const { file, message } of errors) {
+    context.err(`not loaded: ${file}: ${message}`);
+  }
+}
+
 async function listScenarios(context: Context): Promise<ExitCode> {
-  const { scenarios } = await context.client.listScenarios();
+  const { scenarios, errors } = await context.client.listScenarios();
+  reportBrokenFiles(context, errors);
 
   if (context.json) {
     printJson(context, scenarios);
@@ -97,12 +110,14 @@ async function listScenarios(context: Context): Promise<ExitCode> {
 }
 
 async function getScenario(context: Context, id: string): Promise<ExitCode> {
-  const { scenarios } = await context.client.listScenarios();
+  const { scenarios, errors } = await context.client.listScenarios();
   const found = scenarios.find((scenario) => scenario.id === id);
 
   const isMissing = found === undefined;
   if (isMissing) {
     context.err(`no such scenario: ${id}`);
+    // The one asked for may be among them.
+    reportBrokenFiles(context, errors);
     return EXIT_ERROR;
   }
 
@@ -119,8 +134,8 @@ async function getScenario(context: Context, id: string): Promise<ExitCode> {
  * Checks files without a server, so a pull request can be checked where no
  * device or model is attached.
  *
- * A repeated id is reported too: the dashboard refuses to list anything while
- * two files share one, which no check of a single file can see.
+ * A repeated id is reported too: the dashboard loads only the first of two
+ * files that share one, which no check of a single file can see.
  */
 async function validateScenarios(context: Context, paths: string[]): Promise<ExitCode> {
   const pathById = new Map<string, string>();

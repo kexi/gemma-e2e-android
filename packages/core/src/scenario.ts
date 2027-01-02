@@ -14,10 +14,11 @@ export class ScenarioLoadError extends Error {
 
   constructor(
     readonly path: string,
-    message: string,
+    /** What is wrong, without the path the message starts with. */
+    readonly detail: string,
     options?: { cause?: unknown },
   ) {
-    super(`${path}: ${message}`, options);
+    super(`${path}: ${detail}`, options);
   }
 }
 
@@ -76,11 +77,21 @@ export async function loadScenario(path: string): Promise<Scenario> {
   return result.data;
 }
 
+/** What a directory of scenarios came to: those that loaded, and why others did not. */
+export interface ScenarioListing {
+  scenarios: Scenario[];
+  errors: ScenarioLoadError[];
+}
+
 /**
  * Loads every `.yaml`/`.yml` file in a directory, sorted by filename so run
  * order is stable across machines. Non-recursive: scenarios are a flat set.
+ *
+ * A file that does not load is reported beside the ones that did, so a typo in
+ * one scenario does not take the others away. Of two files with one id the
+ * first is kept, which is the file {@link findScenarioPath} finds as well.
  */
-export async function loadScenariosDir(dir: string): Promise<Scenario[]> {
+export async function loadScenariosDir(dir: string): Promise<ScenarioListing> {
   let entries: string[];
   try {
     entries = await readdir(dir);
@@ -90,18 +101,43 @@ export async function loadScenariosDir(dir: string): Promise<Scenario[]> {
 
   const yamlFiles = entries.filter(isYamlFile).sort();
 
-  const scenarios = await Promise.all(yamlFiles.map((name) => loadScenario(join(dir, name))));
+  const loaded = await Promise.all(
+    yamlFiles.map(async (name) => {
+      const path = join(dir, name);
+      try {
+        return { path, scenario: await loadScenario(path) };
+      } catch (error) {
+        const isAboutTheFile = error instanceof ScenarioLoadError;
+        if (isAboutTheFile) {
+          return { path, error };
+        }
+        throw error;
+      }
+    }),
+  );
 
-  const seen = new Set<string>();
-  for (const scenario of scenarios) {
-    const isDuplicate = seen.has(scenario.id);
-    if (isDuplicate) {
-      throw new ScenarioLoadError(dir, `contains duplicate scenario id "${scenario.id}"`);
+  const scenarios: Scenario[] = [];
+  const errors: ScenarioLoadError[] = [];
+  const pathById = new Map<string, string>();
+  for (const { path, scenario, error } of loaded) {
+    if (error !== undefined) {
+      errors.push(error);
+      continue;
     }
-    seen.add(scenario.id);
+
+    const other = pathById.get(scenario.id);
+    const isDuplicate = other !== undefined;
+    if (isDuplicate) {
+      errors.push(
+        new ScenarioLoadError(path, `has the same id as ${basename(other)} ("${scenario.id}")`),
+      );
+      continue;
+    }
+    pathById.set(scenario.id, path);
+    scenarios.push(scenario);
   }
 
-  return scenarios;
+  return { scenarios, errors };
 }
 
 /**

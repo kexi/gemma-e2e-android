@@ -82,7 +82,16 @@ async function json<T>(input: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
-export function fetchScenarios(): Promise<{ scenarios: Scenario[] }> {
+/** A file in `scenarios/` the server could not load, and why. */
+export interface ScenarioFileError {
+  file: string;
+  message: string;
+}
+
+export function fetchScenarios(): Promise<{
+  scenarios: Scenario[];
+  errors: ScenarioFileError[];
+}> {
   return json("/api/scenarios");
 }
 

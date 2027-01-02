@@ -6,6 +6,18 @@ export interface ModelInfo {
   id: string;
 }
 
+/** A scenario file the server could not load, and why. */
+export interface ScenarioFileError {
+  file: string;
+  message: string;
+}
+
+export interface ScenarioList {
+  scenarios: Scenario[];
+  /** Absent from a server older than this field. */
+  errors?: ScenarioFileError[];
+}
+
 export interface DeviceStatus {
   uptimeMs: number | null;
   booted: boolean;
@@ -130,7 +142,7 @@ export class ApiClient {
     }
   }
 
-  listScenarios(): Promise<{ scenarios: Scenario[] }> {
+  listScenarios(): Promise<ScenarioList> {
     return this.#json("/api/scenarios");
   }
 

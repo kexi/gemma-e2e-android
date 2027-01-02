@@ -270,6 +270,8 @@ const en = {
   sidebar: {
     scenarios: "Scenarios",
     noScenarios: "No scenarios in scenarios/.",
+    brokenFiles: (count: number) =>
+      `${plural(count, "scenario file", "scenario files")} could not be loaded`,
     tagFilter: "Filter scenarios by tag",
     noTagMatch: "No scenarios match these tags.",
     clearTagFilter: "Clear tag filter",
@@ -515,6 +517,7 @@ const ja: Messages = {
   sidebar: {
     scenarios: "シナリオ",
     noScenarios: "scenarios/ にシナリオがありません。",
+    brokenFiles: (count) => `読み込めないシナリオファイルが ${count} 件あります`,
     tagFilter: "タグでシナリオを絞り込む",
     noTagMatch: "これらのタグに一致するシナリオはありません。",
     clearTagFilter: "タグの絞り込みを解除",

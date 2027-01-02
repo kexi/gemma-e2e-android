@@ -65,6 +65,39 @@ describe("scenario list", () => {
   });
 });
 
+describe("scenario files the server could not load", () => {
+  const LISTING = {
+    scenarios: SCENARIOS,
+    errors: [{ file: "broken.yaml", message: "is not valid YAML: bad indent" }],
+  };
+  const WARNING = "not loaded: broken.yaml: is not valid YAML: bad indent";
+
+  test("are named on stderr beside the listing", async () => {
+    await withServer(
+      () => Response.json(LISTING),
+      async (client) => {
+        const { context, out, err } = captureContext(client, { json: true });
+
+        expect(await scenarioCommand(["--json"], context, "list")).toBe(0);
+        expect(JSON.parse(out.join("\n"))).toEqual(SCENARIOS);
+        expect(err).toEqual([WARNING]);
+      },
+    );
+  });
+
+  test("are named when the scenario asked for is missing", async () => {
+    await withServer(
+      () => Response.json(LISTING),
+      async (client) => {
+        const { context, err } = captureContext(client);
+
+        expect(await scenarioCommand(["broken"], context, "get")).toBe(2);
+        expect(err).toEqual(["no such scenario: broken", WARNING]);
+      },
+    );
+  });
+});
+
 describe("scenario get", () => {
   test("shows the requested scenario and its cases", async () => {
     await withServer(
