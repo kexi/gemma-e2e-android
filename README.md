@@ -186,6 +186,7 @@ just build-cli-dist   # cross-compile for macOS, Linux, and Windows
 ```sh
 gemma-e2e scenario list                  # every scenario the server knows
 gemma-e2e scenario get login             # one scenario and its cases
+gemma-e2e scenario validate scenarios/*.yaml  # check files; needs no server
 gemma-e2e scenario apply scenarios/*.yaml  # create or update from YAML
 gemma-e2e scenario delete login
 
@@ -215,6 +216,13 @@ Exit status makes the CLI usable as a CI gate directly:
 
 ```sh
 gemma-e2e run start checkout --watch || exit $?
+```
+
+`--junit=FILE` also writes the result as JUnit XML, which most CI systems show as
+a test report:
+
+```sh
+gemma-e2e run start checkout --watch --junit=report.xml
 ```
 
 Cross-compilation covers macOS (arm64/x64), Linux (x64/arm64), and Windows

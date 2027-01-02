@@ -184,6 +184,7 @@ just build-cli-dist   # macOS・Linux・Windows 向けにクロスコンパイ�
 ```sh
 gemma-e2e scenario list                  # サーバが把握しているすべてのシナリオ
 gemma-e2e scenario get login             # 1 つのシナリオとそのケース
+gemma-e2e scenario validate scenarios/*.yaml  # ファイルを検証（サーバー不要）
 gemma-e2e scenario apply scenarios/*.yaml  # YAML から作成または更新
 gemma-e2e scenario delete login
 
@@ -213,6 +214,13 @@ gemma-e2e device                         # エミュレータの状態
 
 ```sh
 gemma-e2e run start checkout --watch || exit $?
+```
+
+`--junit=FILE` を付けると、結果を JUnit XML でも書き出します。多くの CI でテスト
+レポートとして表示できます。
+
+```sh
+gemma-e2e run start checkout --watch --junit=report.xml
 ```
 
 クロスコンパイルの対象は macOS(arm64 / x64)、Linux(x64 / arm64)、Windows(x64)

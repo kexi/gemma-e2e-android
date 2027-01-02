@@ -13,6 +13,7 @@ const HELP = helpText({
   commands: [
     { flags: "list", description: "list every scenario the server knows" },
     { flags: "get ID", description: "show one scenario and its cases" },
+    { flags: "validate FILE...", description: "check YAML files without a server" },
     { flags: "apply FILE...", description: "create or update scenarios from YAML files" },
     { flags: "delete ID", description: "remove a scenario file" },
   ],
@@ -27,6 +28,11 @@ const SUBCOMMAND_HELP: Record<string, string> = {
     usage: [`${PROGRAM} scenario get [OPTION]... ID`],
     description:
       "Show one scenario and its cases.\n\nThe server has no single-scenario endpoint, so this filters the listing.",
+  }),
+  validate: helpText({
+    usage: [`${PROGRAM} scenario validate [OPTION]... FILE...`],
+    description:
+      "Check scenario files the way the dashboard loads them, without sending them\nanywhere. No server is needed.\n\nEvery file is checked; the exit status reports whether all of them are valid\nand no two share an id.",
   }),
   apply: helpText({
     usage: [`${PROGRAM} scenario apply [OPTION]... FILE...`],
@@ -66,6 +72,9 @@ export async function scenarioCommand(
     case "get":
       rejectExtraOperands(parsed.operands, 1, command);
       return await getScenario(context, requireOperand(parsed.operands, "scenario id", command));
+    case "validate":
+      requireOperand(parsed.operands, "scenario file", command);
+      return await validateScenarios(context, parsed.operands);
     case "apply":
       requireOperand(parsed.operands, "scenario file", command);
       return await applyScenarios(context, parsed.operands);
@@ -104,6 +113,42 @@ async function getScenario(context: Context, id: string): Promise<ExitCode> {
 
   context.out(renderScenario(found, context.style));
   return EXIT_OK;
+}
+
+/**
+ * Checks files without a server, so a pull request can be checked where no
+ * device or model is attached.
+ *
+ * A repeated id is reported too: the dashboard refuses to list anything while
+ * two files share one, which no check of a single file can see.
+ */
+async function validateScenarios(context: Context, paths: string[]): Promise<ExitCode> {
+  const pathById = new Map<string, string>();
+  let failed = false;
+
+  for (const path of paths) {
+    try {
+      const scenario = await loadScenario(path);
+      const other = pathById.get(scenario.id);
+      const isRepeated = other !== undefined;
+      if (isRepeated) {
+        throw new Error(`${path}: has the same id as ${other} ("${scenario.id}")`);
+      }
+      pathById.set(scenario.id, path);
+
+      const result = { path, id: scenario.id, cases: scenario.cases.length };
+      if (context.json) {
+        printJson(context, result);
+      } else {
+        context.out(`valid ${result.id}  ${path}`);
+      }
+    } catch (error) {
+      context.err(error instanceof Error ? error.message : String(error));
+      failed = true;
+    }
+  }
+
+  return failed ? EXIT_ERROR : EXIT_OK;
 }
 
 /**

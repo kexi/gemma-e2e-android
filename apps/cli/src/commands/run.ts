@@ -4,6 +4,7 @@ import { ApiError, ConnectionError, type CreateRunRequest } from "../client.ts";
 import { type Context, printJson } from "../context.ts";
 import { EXIT_ERROR, EXIT_OK, type ExitCode, exitCodeForStatus } from "../exit-codes.ts";
 import { renderEvent, renderRun, renderRunList } from "../render.ts";
+import { renderJunit } from "../junit.ts";
 import { readSse, type RunEvent, toRunEvent } from "../sse.ts";
 import { answerHelpOrVersion, helpText, PROGRAM, UsageError } from "../usage.ts";
 
@@ -53,7 +54,10 @@ const START_OPTIONS = {
   prompt: { type: "string", short: "p" },
   title: { type: "string" },
   model: { type: "string" },
+  junit: { type: "string" },
 } as const;
+
+const WATCH_OPTIONS = { junit: { type: "string" } } as const;
 
 export const RUN_HELP = helpText({
   usage: [`${PROGRAM} run COMMAND [ARG]...`],
@@ -80,6 +84,7 @@ const SUBCOMMAND_HELP: Record<string, string> = {
       { flags: "-p, --prompt=TEXT", description: "run this prompt instead of a scenario" },
       { flags: "    --title=TEXT", description: "title for the ad-hoc run (needs --prompt)" },
       { flags: "    --model=ID", description: "model for the ad-hoc run (needs --prompt)" },
+      { flags: "    --junit=FILE", description: "write the result as JUnit XML (needs --watch)" },
     ],
   }),
   list: helpText({
@@ -94,6 +99,7 @@ const SUBCOMMAND_HELP: Record<string, string> = {
     usage: [`${PROGRAM} run watch [OPTION]... RUN_ID`],
     description:
       "Follow a run's timeline to its verdict and exit with it.\n\nThe timeline is replayed from the start, so watching a run that has already\nfinished prints the whole thing.",
+    options: [{ flags: "    --junit=FILE", description: "write the result as JUnit XML" }],
   }),
   cancel: helpText({
     usage: [`${PROGRAM} run cancel [OPTION]... RUN_ID`],
@@ -120,15 +126,25 @@ export async function runCommand(
   }
 
   const command = ["run", subcommand];
-  const isStart = subcommand === "start";
+  const optionsFor: Record<string, typeof START_OPTIONS | typeof WATCH_OPTIONS> = {
+    start: START_OPTIONS,
+    watch: WATCH_OPTIONS,
+  };
   const parsed = parseCommand<{
     watch?: boolean;
     prompt?: string;
     title?: string;
     model?: string;
-  }>(argv, isStart ? START_OPTIONS : {}, command);
+    junit?: string;
+  }>(argv, optionsFor[subcommand] ?? {}, command);
 
   answerHelpOrVersion(parsed.flags, help);
+
+  const { junit } = parsed.options;
+  const isJunitEmpty = junit === "";
+  if (isJunitEmpty) {
+    throw new UsageError("--junit needs a file name", command);
+  }
 
   switch (subcommand) {
     case "start":
@@ -145,14 +161,19 @@ export async function runCommand(
       return await cancelRun(context, requireOperand(parsed.operands, "run id", command));
     default:
       rejectExtraOperands(parsed.operands, 1, command);
-      return await watchRun(context, requireOperand(parsed.operands, "run id", command), timing);
+      return await watchAndReport(
+        context,
+        requireOperand(parsed.operands, "run id", command),
+        timing,
+        junit,
+      );
   }
 }
 
 async function startRun(
   context: Context,
   scenarioId: string | undefined,
-  options: { watch?: boolean; prompt?: string; title?: string; model?: string },
+  options: { watch?: boolean; prompt?: string; title?: string; model?: string; junit?: string },
   timing: RunTiming,
 ): Promise<ExitCode> {
   // "Was --prompt typed" and "is its value usable" are kept apart on purpose:
@@ -195,6 +216,14 @@ async function startRun(
     ]);
   }
 
+  const isReportUnreachable = options.junit !== undefined && options.watch !== true;
+  if (isReportUnreachable) {
+    throw new UsageError("use --junit with --watch; there is no result to write before it", [
+      "run",
+      "start",
+    ]);
+  }
+
   const body: CreateRunRequest = hasPrompt
     ? {
         prompt: options.prompt as string,
@@ -215,7 +244,31 @@ async function startRun(
     return EXIT_OK;
   }
 
-  return await watchRun(context, runId, timing);
+  return await watchAndReport(context, runId, timing, options.junit);
+}
+
+/**
+ * Follows a run, then writes its report if one was asked for.
+ *
+ * Read back from the server rather than collected from the stream, which may
+ * have dropped and handed over to polling halfway through. A report that cannot
+ * be written is an error even for a passing run: the CI step reading it would
+ * otherwise find the previous one, or nothing.
+ */
+async function watchAndReport(
+  context: Context,
+  runId: string,
+  timing: RunTiming,
+  junit: string | undefined,
+): Promise<ExitCode> {
+  const code = await watchRun(context, runId, timing);
+  if (junit === undefined) {
+    return code;
+  }
+
+  const { run } = await context.client.getRun(runId);
+  await Bun.write(junit, renderJunit(run));
+  return code;
 }
 
 async function listRuns(context: Context): Promise<ExitCode> {

@@ -103,6 +103,43 @@ describe("scenario get", () => {
   });
 });
 
+describe("scenario validate", () => {
+  /** Nothing listens here, so an answer proves that no server was asked. */
+  const offline = () => captureContext(new ApiClient("http://127.0.0.1:1"));
+
+  test("checks every file, reporting the bad ones and the good ones alike", async () => {
+    const { context, out, err } = offline();
+    const bad = await write("bad.yaml", "title: No cases");
+    const good = await write("login.yaml", VALID);
+
+    expect(await scenarioCommand([bad, good], context, "validate")).toBe(2);
+    expect(err.join("\n")).toContain(`${bad}: is not a valid scenario`);
+    expect(out).toEqual([`valid login  ${good}`]);
+  });
+
+  test("passes when every file is valid", async () => {
+    const { context, err } = offline();
+
+    expect(await scenarioCommand([await write("a.yaml", VALID)], context, "validate")).toBe(0);
+    expect(err).toEqual([]);
+  });
+
+  test("reports two files that share an id, which keeps the dashboard from listing any", async () => {
+    const { context, err } = offline();
+    const first = await write("login.yaml", VALID);
+    const second = await write("copy.yaml", `id: login\n${VALID}`);
+
+    expect(await scenarioCommand([first, second], context, "validate")).toBe(2);
+    expect(err).toEqual([`${second}: has the same id as ${first} ("login")`]);
+  });
+
+  test("needs at least one file", async () => {
+    const error = await rejection(scenarioCommand([], offline().context, "validate"));
+
+    expect(error).toBeInstanceOf(UsageError);
+  });
+});
+
 describe("scenario apply", () => {
   test("creates a scenario the server does not have yet", async () => {
     const path = await write("login.yaml", VALID);

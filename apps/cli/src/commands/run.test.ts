@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Run, RunStatus, Step } from "@gemma-e2e/core/schema";
 import type { ExitCode } from "../exit-codes.ts";
 import { runCommand, type RunTiming } from "./run.ts";
@@ -332,6 +335,63 @@ describe("run cancel", () => {
         expect(error.message).toBe("the run has already finished");
       },
     );
+  });
+});
+
+describe("--junit", () => {
+  const finished = (request: Request) => {
+    const isEvents = new URL(request.url).pathname.endsWith("/events");
+    if (isEvents) {
+      return sseResponse([
+        sseFrame("run_finished", {
+          type: "run_finished",
+          runId: "run-1",
+          status: "failed",
+          reason: "no",
+        }),
+      ]);
+    }
+    return request.method === "POST"
+      ? Response.json({ runId: "run-1" }, { status: 202 })
+      : Response.json({ run: runDoc({ status: "failed", verdictReason: "no" }) });
+  };
+
+  test.each([
+    ["watch", ["run-1"]],
+    ["start", ["login", "--watch"]],
+  ])("run %s writes the report and keeps the run's own exit status", async (command, argv) => {
+    const dir = await mkdtemp(join(tmpdir(), "gemma-junit-"));
+    const path = join(dir, "report.xml");
+    try {
+      await withServer(finished, async (client) => {
+        const { context } = captureContext(client);
+        const code = await runCommand([...argv, `--junit=${path}`], context, command, FAST);
+        expect(code).toBe(1);
+      });
+      expect(await Bun.file(path).text()).toContain('<failure message="no" />');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test.each([
+    [["login", "--junit=report.xml"], "use --junit with --watch"],
+    [["login", "--watch", "--junit="], "--junit needs a file name"],
+  ])("refuses %p before starting anything", async (argv, message) => {
+    let requests = 0;
+    await withServer(
+      () => {
+        requests += 1;
+        return Response.json({});
+      },
+      async (client) => {
+        const { context } = captureContext(client);
+        const error = await rejection(runCommand(argv, context, "start", FAST));
+        expect(error).toBeInstanceOf(UsageError);
+        expect(error.message).toContain(message);
+      },
+    );
+    expect(requests).toBe(0);
   });
 });
 
