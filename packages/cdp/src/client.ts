@@ -1,8 +1,8 @@
 import type { KeyName, SwipeDirection, UiNode } from "@gemma-e2e/core";
-import { type Logger, noopLogger } from "@gemma-e2e/logger";
+import { errorFields, type Logger, noopLogger } from "@gemma-e2e/logger";
 import { COLLECT_JS } from "./collect.ts";
 import { CdpConnection, type CdpConnectionOptions, CdpError } from "./connection.ts";
-import { type RawTree, toUiNode } from "./dom-walker.ts";
+import { type RawTree, toUiNode, withDialogs } from "./dom-walker.ts";
 
 export const DEFAULT_DEBUGGING_PORT = 9222;
 
@@ -88,6 +88,9 @@ export class CdpClient {
    * called for a page that no longer exists.
    */
   readonly #frameCloseWatchers = new Map<string, Set<() => void>>();
+  /** The dialogs each page opened since its last action; see {@link dumpUi}. */
+  readonly #dialogs = new Map<string, string[]>();
+  readonly #dialogUnsubscribers = new Map<string, () => void>();
   #connection: CdpConnection | null = null;
   /**
    * The open in flight, so concurrent callers share one socket.
@@ -196,6 +199,7 @@ export class CdpClient {
       flatten: true,
     })) as { sessionId: string };
 
+    this.#answerDialogs(cdp, sessionId);
     await cdp.send("Page.enable", {}, sessionId);
     await cdp.send("Runtime.enable", {}, sessionId);
     // networkIdle is the readiness signal an SPA actually needs; without this
@@ -211,9 +215,65 @@ export class CdpClient {
     return { sessionId, targetId, browserContextId };
   }
 
+  /**
+   * Accepts every `alert`, `confirm` and `prompt` the page opens.
+   *
+   * Nothing else can: an open dialog stops the page, so the click that raised
+   * it, the next dump and the next screenshot would all wait out their timeouts
+   * and the case would end in an error about the protocol.
+   *
+   * *Why accept rather than dismiss:* the dialog follows from something the
+   * agent did on purpose, and dismissing "Delete this item?" would make the
+   * goal unreachable with nothing on screen to say why.
+   */
+  #answerDialogs(cdp: CdpConnection, sessionId: string): void {
+    this.#dialogs.set(sessionId, []);
+    const off = cdp.on("Page.javascriptDialogOpening", (event) => {
+      const isOurs = event.sessionId === sessionId;
+      if (!isOurs) {
+        return;
+      }
+
+      const { type, message, defaultPrompt } = event.params as {
+        type?: string;
+        message?: string;
+        defaultPrompt?: string;
+      };
+      this.#log.info("cdp.dialog_accepted", { type, message });
+      // Leaving a page raises one too, but its text is the browser's own.
+      const isFromThePage = type !== "beforeunload";
+      if (isFromThePage) {
+        this.#dialogs.get(sessionId)?.push(message ?? "");
+      }
+
+      void cdp
+        .send(
+          "Page.handleJavaScriptDialog",
+          { accept: true, ...(type === "prompt" ? { promptText: defaultPrompt ?? "" } : {}) },
+          sessionId,
+        )
+        .catch((error: unknown) => {
+          this.#log.warn("cdp.dialog_failed", { type, ...errorFields(error) });
+        });
+    });
+    this.#dialogUnsubscribers.set(sessionId, off);
+  }
+
+  /** Called as an action starts: what earlier dialogs said is then old news. */
+  #forgetDialogs(session: CdpSession): void {
+    const hasSession = this.#dialogs.has(session.sessionId);
+    if (hasSession) {
+      this.#dialogs.set(session.sessionId, []);
+    }
+  }
+
   /** Disposes the context, and with it every trace of what the case did. */
   async closeSession(session: CdpSession): Promise<void> {
     const cdp = await this.#connect();
+
+    this.#dialogUnsubscribers.get(session.sessionId)?.();
+    this.#dialogUnsubscribers.delete(session.sessionId);
+    this.#dialogs.delete(session.sessionId);
 
     // Released here as well as on the last unsubscribe, because a case that
     // errors disposes its session while the recorder is still subscribed. The
@@ -246,6 +306,7 @@ export class CdpClient {
    */
   async navigate(session: CdpSession, url: string): Promise<void> {
     const cdp = await this.#connect();
+    this.#forgetDialogs(session);
 
     const settled = this.#waitForLifecycle(session, "networkIdle");
     await cdp.send("Page.navigate", { url }, session.sessionId);
@@ -318,10 +379,15 @@ export class CdpClient {
     }
   }
 
-  /** Reads the page as the tree the serializer renders. */
+  /**
+   * Reads the page as the tree the serializer renders.
+   *
+   * A dialog is gone by the time the page can be read, so what it said is added
+   * as text: an `alert("Wrong password")` may be the only place the app says it.
+   */
   async dumpUi(session: CdpSession): Promise<UiNode> {
     const raw = await this.#evaluate<RawTree>(session, COLLECT_JS);
-    return toUiNode(raw);
+    return withDialogs(toUiNode(raw), this.#dialogs.get(session.sessionId) ?? []);
   }
 
   /** `/checkout Kexi Coffee Shop` -- the web answer to a focused activity. */
@@ -370,6 +436,7 @@ export class CdpClient {
    */
   async tap(session: CdpSession, x: number, y: number): Promise<void> {
     const cdp = await this.#connect();
+    this.#forgetDialogs(session);
     const at = { x, y, button: "left", clickCount: 1 };
 
     await cdp.send("Input.dispatchMouseEvent", { ...at, type: "mouseMoved" }, session.sessionId);
@@ -405,6 +472,7 @@ export class CdpClient {
    */
   async swipe(session: CdpSession, direction: SwipeDirection): Promise<void> {
     const cdp = await this.#connect();
+    this.#forgetDialogs(session);
     const { width, height } = await this.#viewport(session);
 
     // A swipe names the finger's direction, so the content moves that way and
@@ -440,6 +508,7 @@ export class CdpClient {
    */
   async keyevent(session: CdpSession, key: KeyName): Promise<void> {
     const cdp = await this.#connect();
+    this.#forgetDialogs(session);
 
     switch (key) {
       // Both are navigations, and both return the moment they are queued, so
@@ -624,5 +693,7 @@ export class CdpClient {
     this.#frameSubscribers.clear();
     this.#frameUnsubscribers.clear();
     this.#frameCloseWatchers.clear();
+    this.#dialogs.clear();
+    this.#dialogUnsubscribers.clear();
   }
 }

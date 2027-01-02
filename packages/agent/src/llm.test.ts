@@ -199,6 +199,65 @@ describe("GenkitLlm retry policy", () => {
   });
 });
 
+describe("GenkitLlm deadline", () => {
+  const input = { scenarioPrompt: "goal", historySummary: "", uiText: "screen" };
+
+  test("gives up on a server that never answers, without another attempt", async () => {
+    let calls = 0;
+    let signal: AbortSignal | undefined;
+    const llm = new GenkitLlm({
+      model: "slow-model",
+      timeoutMs: 20,
+      generate: (request) => {
+        calls += 1;
+        signal = request.signal;
+        return new Promise((_, reject) => {
+          request.signal.addEventListener("abort", () => reject(request.signal.reason));
+        });
+      },
+    });
+
+    await expect(llm.decide(input)).rejects.toThrow("slow-model did not decide within 20ms");
+    await Bun.sleep(0);
+    expect(signal?.aborted).toBe(true);
+    expect(calls).toBe(1);
+  });
+
+  test("gives up even when the client ignores the signal", async () => {
+    const llm = new GenkitLlm({ timeoutMs: 20, generate: () => new Promise(() => {}) });
+
+    await expect(llm.decide(input)).rejects.toThrow("did not decide within 20ms");
+  });
+
+  test("ends the HTTP request, so the model server stops working on it", async () => {
+    let wasCancelled = false;
+    const server = Bun.serve({
+      port: 0,
+      fetch: (request) =>
+        new Promise<Response>(() => {
+          request.signal.addEventListener("abort", () => {
+            wasCancelled = true;
+          });
+        }),
+    });
+    try {
+      const llm = new GenkitLlm({ baseURL: `${server.url}v1`, model: "m", timeoutMs: 200 });
+      await expect(llm.decide(input)).rejects.toThrow("did not decide within 200ms");
+      await Bun.sleep(100);
+      expect(wasCancelled).toBe(true);
+    } finally {
+      await server.stop(true);
+    }
+  });
+
+  test.each([0, -1, Number.NaN])("refuses a deadline of %p", (timeoutMs) => {
+    expect(() => new GenkitLlm({ timeoutMs, generate: () => new Promise(() => {}) })).toThrow(
+      "positive and finite",
+    );
+    expect(() => createGenkitLlmFactory({ timeoutMs })).toThrow("positive and finite");
+  });
+});
+
 describe("GenkitLlm", () => {
   test("constructs against the OpenAI-compatible plugin under Bun", () => {
     const llm = new GenkitLlm({ baseURL: "http://localhost:1234/v1", model: "gemma-4-12b" });

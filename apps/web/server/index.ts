@@ -120,7 +120,12 @@ const recorder = isRecording
   : undefined;
 // A factory rather than a client: the model is chosen per case, and one Genkit
 // instance underneath serves every model a run touches.
-const llm = createGenkitLlmFactory({ baseURL: llmBaseURL, logger });
+const decisionTimeout = process.env["LLM_TIMEOUT_MS"];
+const llm = createGenkitLlmFactory({
+  baseURL: llmBaseURL,
+  timeoutMs: decisionTimeout === undefined ? undefined : Number(decisionTimeout),
+  logger,
+});
 // Unset keeps the reviewer's default. The value bounds how long one review may
 // hold a step, so a slower model or more personas per case may need it raised.
 //

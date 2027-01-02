@@ -129,6 +129,26 @@ function xmlOnlyFields(element: RawElement): Partial<UiNode> {
   };
 }
 
+/** Puts what the page's dialogs said in front of the page itself. */
+export function withDialogs(page: UiNode, messages: readonly string[]): UiNode {
+  const hasNone = messages.length === 0;
+  if (hasNone) {
+    return page;
+  }
+
+  // The page's own box: a node without an area is left out of the rendering.
+  const { bounds } = page;
+  const plain = { resourceId: "", bounds, clickable: false, enabled: true, focused: false };
+  const dialogs = messages.map((text) => ({
+    ...plain,
+    className: "dialog",
+    text,
+    contentDesc: "closed automatically with OK",
+    children: [],
+  }));
+  return { ...plain, className: "body", text: "", contentDesc: "", children: [...dialogs, page] };
+}
+
 export class DomWalkError extends Error {
   override readonly name = "DomWalkError";
 }
