@@ -136,16 +136,29 @@ export function movesTheHistory(event: RunEvent): boolean {
 // built with createBunWebSocket(), which is deprecated in favour of this.
 export { websocket };
 
+/** Only this machine can connect, unless `SERVER_HOST` says otherwise. */
+const DEFAULT_HOST = "127.0.0.1";
+
 /**
  * What the entrypoint hands to `Bun.serve`.
+ *
+ * `hostname` is stated because Bun otherwise listens on every interface, and
+ * the API has no sign-in: anyone on the same network could drive the device and
+ * rewrite the scenario files. An empty value counts as unset, so a blank line
+ * in `.env` does not open the server up.
  *
  * `idleTimeout: 0` because Bun otherwise closes any connection that has carried
  * nothing for ten seconds, and a run's event stream is silent for longer than
  * that as a matter of course: one model decision can take a minute, and a
  * queued run says nothing until a device frees up.
  */
-export function serverOptions(port: number, app: ReturnType<typeof createApp>) {
-  return { port, fetch: app.fetch, websocket, idleTimeout: 0 };
+export function serverOptions(
+  port: number,
+  app: ReturnType<typeof createApp>,
+  host?: string | undefined,
+) {
+  const hostname = host?.trim() || DEFAULT_HOST;
+  return { port, hostname, fetch: app.fetch, websocket, idleTimeout: 0 };
 }
 
 export function createApp(deps: AppDeps) {
@@ -165,6 +178,20 @@ export function createApp(deps: AppDeps) {
       status: c.res.status,
       durationMs: Math.round(performance.now() - startedAt),
     });
+  });
+
+  // A page on any site can make the browser send a POST here, as long as its
+  // content type is one a plain form could send. Requiring JSON turns that into
+  // a request the browser asks permission for first, and nothing here grants it.
+  app.use("/api/*", async (c, next) => {
+    const carriesBody = c.req.method === "POST" || c.req.method === "PUT";
+    const mediaType = (c.req.header("content-type") ?? "").split(";")[0]?.trim().toLowerCase();
+    const isRefused = carriesBody && mediaType !== "application/json";
+    if (isRefused) {
+      return c.json({ error: "content-type must be application/json" }, 415);
+    }
+    await next();
+    return;
   });
 
   app.get("/api/scenarios", async (c) => {

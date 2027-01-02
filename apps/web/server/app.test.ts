@@ -1578,10 +1578,43 @@ describe("GET /api/device", () => {
   });
 });
 
+describe("requests from other sites", () => {
+  test.each(["text/plain", "application/x-www-form-urlencoded", undefined])(
+    "refuses a body sent as %p, which another site's page can post unasked",
+    async (type) => {
+      const res = await harness().request("/api/runs", {
+        method: "POST",
+        ...(type === undefined ? {} : { headers: { "content-type": type } }),
+        body: JSON.stringify({ scenarioId: "login" }),
+      });
+
+      expect(res.status).toBe(415);
+    },
+  );
+
+  test("accepts JSON that names its charset", async () => {
+    const res = await harness().request("/api/runs", {
+      method: "POST",
+      headers: { "content-type": "application/json; charset=utf-8" },
+      body: JSON.stringify({ scenarioId: "login" }),
+    });
+
+    expect(res.status).toBe(202);
+  });
+});
+
 describe("serverOptions", () => {
   test("never lets Bun drop a silent connection, which a run's event stream often is", () => {
     // Bun's default closes a stream after ten quiet seconds; a model decision
     // or a wait in the queue is routinely longer.
     expect(serverOptions(0, harness()).idleTimeout).toBe(0);
+  });
+
+  test.each([undefined, "", " "])("listens on this machine alone when the host is %p", (host) => {
+    expect(serverOptions(0, harness(), host).hostname).toBe("127.0.0.1");
+  });
+
+  test("listens where it is told to", () => {
+    expect(serverOptions(0, harness(), "0.0.0.0").hostname).toBe("0.0.0.0");
   });
 });
