@@ -49,8 +49,18 @@ interface Entry {
   reason: string;
 }
 
-/** Renders a run as the JUnit XML that CI systems read test results from. */
-export function renderJunit(run: Run): string {
+/** Renders runs as the JUnit XML that CI systems read test results from. */
+export function renderJunit(runs: Run[]): string {
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    "<testsuites>",
+    ...runs.flatMap(suiteLines),
+    "</testsuites>",
+    "",
+  ].join("\n");
+}
+
+function suiteLines(run: Run): string[] {
   const entries: Entry[] = run.cases.map((one) => ({
     name: one.title,
     time: seconds(one.startedAt, one.finishedAt),
@@ -88,13 +98,5 @@ export function renderJunit(run: Run): string {
       : `${head}>\n      <${one.problem} message="${attribute(one.reason)}" />\n    </testcase>`;
   });
 
-  return [
-    '<?xml version="1.0" encoding="UTF-8"?>',
-    "<testsuites>",
-    `  <testsuite ${suite}>`,
-    ...cases,
-    "  </testsuite>",
-    "</testsuites>",
-    "",
-  ].join("\n");
+  return [`  <testsuite ${suite}>`, ...cases, "  </testsuite>"];
 }

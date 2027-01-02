@@ -1135,6 +1135,26 @@ describe("loop guard", () => {
   });
 });
 
+describe("wait", () => {
+  test("is cut to 30 seconds, and recorded as it took place", async () => {
+    const waits: number[] = [];
+    const h = harness([{ type: "wait", ms: 600_000 }, { type: "wait", ms: 1_500 }, FINISH_PASSED]);
+
+    await runScenario(scenario(), {
+      ...h.deps,
+      sleep: async (ms) => {
+        waits.push(ms);
+      },
+    });
+
+    expect(waits).toEqual([30_000, 1_500]);
+    expect(h.store.case("run-1", "logs-in")?.steps[0]?.action).toEqual({
+      type: "wait",
+      ms: 30_000,
+    });
+  });
+});
+
 describe("events", () => {
   test("fires in a stable order for a two-step case", async () => {
     const h = harness([{ type: "tap", ref: 1 }, FINISH_PASSED]);
@@ -1338,6 +1358,7 @@ describe("structured logging", () => {
     expect(log.events().find((e) => e.event === "case.action_decided")).toMatchObject({
       llmDurationMs: 2_000,
     });
+    expect(h.store.case("run-1", "logs-in")?.steps[0]?.llmDurationMs).toBe(2_000);
   });
 
   test("stays silent when no logger is injected", async () => {

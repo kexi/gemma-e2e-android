@@ -342,6 +342,17 @@ describeWithFirestore("Store", () => {
       expect(step.note).toBeNull();
     });
 
+    test("keeps the decision time, and leaves it out when none was measured", async () => {
+      await seedRun();
+      await seedCase();
+      const step = { runId, caseId: "valid", action: TAP, uiText: "" };
+      await store.addStep({ ...step, index: 0, llmDurationMs: 1234 });
+      await store.addStep({ ...step, index: 1 });
+
+      const steps = (await store.getRun(runId))?.cases[0]?.steps ?? [];
+      expect(steps.map((one) => one.llmDurationMs)).toEqual([1234, undefined]);
+    });
+
     test("stores a screenshot path and note when given", async () => {
       await seedRun();
       await seedCase();

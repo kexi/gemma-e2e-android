@@ -151,29 +151,49 @@ describe("loadScenariosDir", () => {
     await write("a.yml", "title: A\ncases:\n  - id: a\n    prompt: do a");
     await write("notes.md", "not a scenario");
 
-    const scenarios = await loadScenariosDir(dir);
+    const { scenarios, errors } = await loadScenariosDir(dir);
 
     expect(scenarios.map((s) => s.id)).toEqual(["a", "b"]);
+    expect(errors).toEqual([]);
   });
 
-  test("rejects duplicate scenario ids across files", async () => {
+  test("keeps the scenarios that load and reports each file that does not", async () => {
+    await write("good.yaml", "title: Good\ncases:\n  - id: a\n    prompt: do a");
+    await write("no-cases.yaml", "title: No cases");
+    await write("syntax.yaml", "title: [unclosed");
+
+    const { scenarios, errors } = await loadScenariosDir(dir);
+
+    expect(scenarios.map((s) => s.id)).toEqual(["good"]);
+    expect(errors.map((error) => error.path)).toEqual([
+      join(dir, "no-cases.yaml"),
+      join(dir, "syntax.yaml"),
+    ]);
+  });
+
+  test("keeps the first of two files with one id and reports the second", async () => {
     await write("one.yaml", "id: same\ntitle: A\ncases:\n  - id: a\n    prompt: do a");
     await write("two.yaml", "id: same\ntitle: B\ncases:\n  - id: b\n    prompt: do b");
 
-    await expect(loadScenariosDir(dir)).rejects.toBeInstanceOf(ScenarioLoadError);
+    const { scenarios, errors } = await loadScenariosDir(dir);
+
+    expect(scenarios.map((s) => s.title)).toEqual(["A"]);
+    expect(errors.map((error) => error.message)).toEqual([
+      `${join(dir, "two.yaml")}: has the same id as one.yaml ("same")`,
+    ]);
   });
 
   test("allows the same case id in different scenarios", async () => {
     await write("one.yaml", "title: A\ncases:\n  - id: shared\n    prompt: do a");
     await write("two.yaml", "title: B\ncases:\n  - id: shared\n    prompt: do b");
 
-    const scenarios = await loadScenariosDir(dir);
+    const { scenarios } = await loadScenariosDir(dir);
 
     expect(scenarios.map((s) => s.cases[0]?.id)).toEqual(["shared", "shared"]);
   });
 
   test("returns an empty list for a directory with no scenarios", async () => {
-    expect(await loadScenariosDir(dir)).toEqual([]);
+    expect(await loadScenariosDir(dir)).toEqual({ scenarios: [], errors: [] });
   });
 
   test("rejects a missing directory", async () => {

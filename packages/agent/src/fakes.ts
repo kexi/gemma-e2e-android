@@ -373,6 +373,7 @@ export class FakeStore implements StoreLike {
     screenshotPath?: string | null | undefined;
     note?: string | null | undefined;
     personaReview?: PersonaReview | null | undefined;
+    llmDurationMs?: number | undefined;
   }): Promise<Step> {
     const caseRun = this.#requireCase(input.runId, input.caseId);
 
@@ -385,6 +386,7 @@ export class FakeStore implements StoreLike {
       screenshotPath: input.screenshotPath ?? null,
       note: input.note ?? null,
       ...(input.personaReview === undefined ? {} : { personaReview: input.personaReview }),
+      ...(input.llmDurationMs === undefined ? {} : { llmDurationMs: input.llmDurationMs }),
       createdAt: new Date().toISOString(),
     };
     caseRun.steps.push(step);

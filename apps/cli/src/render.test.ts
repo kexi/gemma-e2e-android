@@ -271,6 +271,19 @@ describe("renderRun", () => {
     expect(output).toContain("reason  no login button");
     expect(output).toContain("  0  tap [3]");
   });
+
+  test("says how long a decision took, on the steps that recorded it", () => {
+    const [caseRun] = RUN.cases;
+    const [step] = caseRun?.steps ?? [];
+    if (caseRun === undefined || step === undefined) {
+      throw new Error("the fixture has no step");
+    }
+    const steps = [step, { ...step, index: 1, llmDurationMs: 8_340 }];
+
+    const lines = renderRun({ ...RUN, cases: [{ ...caseRun, steps }] }, plain).split("\n");
+
+    expect(lines.slice(-2)).toEqual(["    0  tap [3]", "    1  tap [3]  (8.3s)"]);
+  });
 });
 
 describe("describeAction", () => {

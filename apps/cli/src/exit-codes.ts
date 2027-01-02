@@ -25,3 +25,12 @@ export function exitCodeForStatus(status: RunStatus): ExitCode {
   // not a test failure, so reporting 1 would let CI trust an unfinished run.
   return EXIT_ERROR;
 }
+
+/** One status for several runs: a run without a verdict outweighs a failed one. */
+export function worstExitCode(codes: ExitCode[]): ExitCode {
+  const hasError = codes.includes(EXIT_ERROR);
+  if (hasError) {
+    return EXIT_ERROR;
+  }
+  return codes.includes(EXIT_RUN_FAILED) ? EXIT_RUN_FAILED : EXIT_OK;
+}

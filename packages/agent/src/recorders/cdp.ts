@@ -126,6 +126,13 @@ export class CdpRecorder implements Recorder {
       // change and the recording keeps pace with the run.
       "-r",
       String(OUTPUT_FPS),
+      // ffmpeg would otherwise take the video's size from the first frame.
+      // That one can still show the browser's own window size, often an odd
+      // height, which the encoder refuses; the case was then left without a
+      // video. A page of another size is fitted in with bars around it.
+      "-vf",
+      `scale=${this.#width}:${this.#height}:force_original_aspect_ratio=decrease,` +
+        `pad=${this.#width}:${this.#height}:(ow-iw)/2:(oh-ih)/2,setsar=1`,
       "-c:v",
       "libx264",
       // Without this the file plays in ffmpeg and nowhere else.

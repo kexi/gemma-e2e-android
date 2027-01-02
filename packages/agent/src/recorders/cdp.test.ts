@@ -83,6 +83,15 @@ function recorder(dir: string, page: FakePage, ffmpeg: FakeFfmpeg) {
   });
 }
 
+/** A plain picture of the given size, base64 as the screencast sends it. */
+function jpegOf(width: number, height: number): string {
+  // Cropped at full chroma resolution: ffmpeg rounds an odd size down otherwise.
+  const source = `color=white:s=${width}x${height + 1},format=yuv444p,crop=${width}:${height}:0:0:exact=1`;
+  const argv = ["-loglevel", "error", "-f", "lavfi", "-i", source, "-frames:v", "1"];
+  const { stdout } = Bun.spawnSync(["ffmpeg", ...argv, "-f", "mjpeg", "pipe:1"]);
+  return stdout.toString("base64");
+}
+
 describe("CdpRecorder", () => {
   test("writes the video where the dashboard already serves it from", async () => {
     await withVideoDir(async (dir) => {
@@ -221,6 +230,29 @@ describe("CdpRecorder", () => {
       expect(readSize(header, 0xba)).toBe(900);
     });
   });
+
+  // Needs the real encoder: what it accepts is the thing under test.
+  test.skipIf(Bun.which("ffmpeg") === null)(
+    "records a page whose first frame has an odd height",
+    async () => {
+      await withVideoDir(async (dir) => {
+        const page = new FakePage();
+        const recording = await new CdpRecorder({
+          videoDir: dir,
+          subscribe: page.subscribe,
+          width: 1280,
+          height: 900,
+        }).start({ runId: "run-1", caseId: "logs-in" });
+
+        page.emit(1_000, jpegOf(1280, 717));
+        page.emit(1_200, jpegOf(1280, 900));
+        await recording.stop();
+
+        expect(Bun.file(recording.path).size).toBeGreaterThan(0);
+      });
+    },
+    20_000,
+  );
 
   test("reports a recording ffmpeg rejected, rather than a broken path", async () => {
     // A non-zero exit means whatever is at the path is not a video, exactly as

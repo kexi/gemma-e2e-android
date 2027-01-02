@@ -309,6 +309,144 @@ describe("run start", () => {
   });
 });
 
+describe("run start with several scenarios", () => {
+  const SCENARIOS = [
+    { id: "login", title: "Login", tags: ["web", "smoke"], cases: [] },
+    { id: "shop", title: "Shop", tags: ["web"], cases: [] },
+    { id: "signup", title: "Sign up", tags: ["android"], cases: [] },
+  ];
+
+  /** Gives each scenario asked for a run named after it, ending as `statuses` says. */
+  function dashboard(
+    statuses: Record<string, RunStatus>,
+    posted: unknown[] = [],
+    errors: unknown[] = [],
+  ) {
+    return async (request: Request): Promise<Response> => {
+      const { pathname } = new URL(request.url);
+      if (pathname === "/api/scenarios") {
+        return Response.json({ scenarios: SCENARIOS, errors });
+      }
+      if (request.method === "POST") {
+        const body = (await request.json()) as { scenarioId?: string; scenarioIds?: string[] };
+        posted.push(body);
+        const runIds = (body.scenarioIds ?? [body.scenarioId]).map((id) => `run-${id}`);
+        return Response.json(pathname.endsWith("/batch") ? { runIds } : { runId: runIds[0] }, {
+          status: 202,
+        });
+      }
+
+      const runId = pathname.split("/")[3] ?? "";
+      const status = statuses[runId] ?? "passed";
+      return pathname.endsWith("/events")
+        ? sseResponse([
+            sseFrame("run_finished", { type: "run_finished", runId, status, reason: null }),
+          ])
+        : Response.json({ run: runDoc({ id: runId, title: runId, status }) });
+    };
+  }
+
+  test("starts one run per scenario, in the order given", async () => {
+    const posted: unknown[] = [];
+    await withServer(dashboard({}, posted), async (client) => {
+      const { context, out } = captureContext(client);
+
+      expect(await runCommand(["shop", "login"], context, "start", FAST)).toBe(0);
+      expect(out).toEqual(["run-shop", "run-login"]);
+    });
+    expect(posted).toEqual([{ scenarioIds: ["shop", "login"] }]);
+  });
+
+  test.each([
+    [
+      ["--tag", "web"],
+      ["run-login", "run-shop"],
+    ],
+    [["-t", "web", "-t", "smoke"], ["run-login"]],
+  ])("picks the scenarios that carry every tag in %p", async (argv, runIds) => {
+    await withServer(dashboard({}), async (client) => {
+      const { context, out } = captureContext(client);
+
+      expect(await runCommand(argv, context, "start", FAST)).toBe(0);
+      expect(out).toEqual(runIds);
+    });
+  });
+
+  test.each<[RunStatus, RunStatus, ExitCode, string]>([
+    ["passed", "passed", 0, "2 of 2 runs passed"],
+    ["failed", "passed", 1, "1 of 2 runs passed"],
+    ["error", "failed", 2, "0 of 2 runs passed"],
+  ])("follows every run: %s then %s exits %d", async (login, shop, code, summary) => {
+    const statuses = { "run-login": login, "run-shop": shop };
+    await withServer(dashboard(statuses), async (client) => {
+      const { context, out } = captureContext(client);
+
+      expect(await runCommand(["--tag", "web", "--watch"], context, "start", FAST)).toBe(code);
+      expect(out).toEqual([`${login}  run run-login`, `${shop}  run run-shop`, summary]);
+    });
+  });
+
+  test("writes one report covering every run", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "gemma-junit-"));
+    const path = join(dir, "report.xml");
+    try {
+      await withServer(dashboard({}), async (client) => {
+        const { context } = captureContext(client);
+        await runCommand(["login", "shop", "-w", `--junit=${path}`], context, "start", FAST);
+      });
+      const xml = await Bun.file(path).text();
+      expect(xml).toContain('name="run-login"');
+      expect(xml).toContain('name="run-shop"');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test.each<[string, unknown[], string]>([
+    ["typo", [], "no scenario is tagged typo"],
+    ["web", [{ file: "broken.yaml", message: "is not valid YAML" }], "broken.yaml"],
+  ])("starts nothing for --tag %s with broken files %p", async (tag, errors, message) => {
+    const posted: unknown[] = [];
+    await withServer(dashboard({}, posted, errors), async (client) => {
+      const { context } = captureContext(client);
+
+      const error = await rejection(runCommand(["--tag", tag], context, "start", FAST));
+
+      expect(error.message).toContain(message);
+    });
+    expect(posted).toEqual([]);
+  });
+
+  test("names the runs a batch had accepted before it failed", async () => {
+    await withServer(
+      () => Response.json({ error: "store is down", runIds: ["run-login"] }, { status: 500 }),
+      async (client) => {
+        const { context } = captureContext(client);
+
+        const error = await rejection(runCommand(["login", "shop"], context, "start", FAST));
+
+        expect(error.message).toBe("store is down (already started: run-login)");
+      },
+    );
+  });
+
+  test.each([
+    [["login", "--tag", "web"], "cannot be combined"],
+    [["--prompt", "buy", "--tag", "web"], "cannot be combined"],
+    [["--tag="], "--tag cannot be empty"],
+    [["--tag", "web", "--model", "gemma"], "--model"],
+  ])("refuses %p", async (argv, message) => {
+    await withServer(dashboard({}), async (client) => {
+      const { context } = captureContext(client);
+
+      const error = await rejection(runCommand(argv, context, "start", FAST));
+
+      expect(error).toBeInstanceOf(UsageError);
+      expect(error.message).toContain(message);
+    });
+  });
+});
+
 describe("run cancel", () => {
   test("asks the server to stop the run", async () => {
     const asked: string[] = [];

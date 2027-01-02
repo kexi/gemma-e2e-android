@@ -138,6 +138,51 @@ function failingHarness(failAfter: number) {
   });
 }
 
+describe("a scenario file that does not load", () => {
+  beforeEach(async () => {
+    await writeFile(join(scenariosDir, "broken.yaml"), "title: No cases\n", "utf8");
+  });
+
+  function start(path: string, body: unknown) {
+    return harness().request(path, {
+      method: "POST",
+      body: JSON.stringify(body),
+      headers: { "content-type": "application/json" },
+    });
+  }
+
+  test("is listed beside the scenarios that do", async () => {
+    const res = await harness().request("/api/scenarios");
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      scenarios: { id: string }[];
+      errors: { file: string; message: string }[];
+    };
+    expect(body.scenarios.map((one) => one.id)).toEqual(["login"]);
+    expect(body.errors.map((one) => one.file)).toEqual(["broken.yaml"]);
+    expect(body.errors[0]?.message).toStartWith("is not a valid scenario (cases:");
+  });
+
+  test("does not stop the others from running", async () => {
+    expect((await start("/api/runs", { scenarioId: "login" })).status).toBe(202);
+    expect((await start("/api/runs/batch", { scenarioIds: ["login"] })).status).toBe(202);
+    expect(started).toHaveLength(2);
+  });
+
+  test("is refused with what is wrong in it, not as unknown", async () => {
+    const single = await start("/api/runs", { scenarioId: "broken" });
+    const batch = await start("/api/runs/batch", { scenarioIds: ["login", "broken"] });
+
+    for (const res of [single, batch]) {
+      expect(res.status).toBe(400);
+      const { error } = (await res.json()) as { error: string };
+      expect(error).toStartWith('scenario "broken" cannot be loaded: is not a valid scenario');
+    }
+    expect(started).toHaveLength(0);
+  });
+});
+
 describe("GET /api/scenarios", () => {
   test("lists the scenarios on disk with their cases", async () => {
     const res = await harness().request("/api/scenarios");

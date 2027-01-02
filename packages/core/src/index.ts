@@ -13,6 +13,7 @@ export {
   ActionSchema,
   AndroidTargetSchema,
   BoundsSchema,
+  AD_HOC_SCENARIO_ID,
   CaseRunSchema,
   CaseStatusSchema,
   CheckSchema,
@@ -77,5 +78,6 @@ export { centerOf, serializeAsXml, serializeForLlm, serializeUi } from "./serial
 export type { SerializedUi, UiRef } from "./serialize.ts";
 
 export { findScenarioPath, loadScenario, loadScenariosDir, ScenarioLoadError } from "./scenario.ts";
+export type { ScenarioListing } from "./scenario.ts";
 
 export { checkExpectations } from "./expect.ts";

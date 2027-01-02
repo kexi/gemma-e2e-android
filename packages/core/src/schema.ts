@@ -301,6 +301,8 @@ export const StepSchema = z.object({
    */
   personaReview: PersonaReviewSchema.nullable().optional(),
   note: z.string().nullable(),
+  /** How long the model took to choose the action. Absent on steps stored before it was kept. */
+  llmDurationMs: z.number().int().nonnegative().optional(),
   createdAt: z.string(),
 });
 
@@ -599,6 +601,10 @@ export const ScenarioSchema = z.preprocess(
 );
 
 export type Scenario = z.infer<typeof ScenarioSchema>;
+
+/** The scenario id of a run started from a one-off prompt, which no file backs. */
+export const AD_HOC_SCENARIO_ID = "ad-hoc";
+
 /** Pre-parse shape: `maxSteps` is optional on disk, defaulted after parsing. */
 export type ScenarioInput = z.input<typeof ScenarioSchema>;
 

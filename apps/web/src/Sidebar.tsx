@@ -2,6 +2,7 @@ import { type FormEvent, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { collectTags, describeTarget, filterByTags } from "@gemma-e2e/core/schema";
 import Alert from "@mui/material/Alert";
+import AlertTitle from "@mui/material/AlertTitle";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Checkbox from "@mui/material/Checkbox";
@@ -29,6 +30,7 @@ import {
   PartialBatchError,
   type Run,
   type Scenario,
+  type ScenarioFileError,
 } from "./api.ts";
 import {
   remainingAfterPartialBatch,
@@ -67,6 +69,7 @@ export function Sidebar({ onNavigate }: SidebarProps) {
   const { t, locale } = useI18n();
 
   const [scenarios, setScenarios] = useState<Scenario[] | null>(null);
+  const [brokenFiles, setBrokenFiles] = useState<ScenarioFileError[]>([]);
   const [runs, setRuns] = useState<Run[] | null>(null);
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [modelsError, setModelsError] = useState<string | null>(null);
@@ -93,6 +96,7 @@ export function Sidebar({ onNavigate }: SidebarProps) {
           return;
         }
         setScenarios(body.scenarios);
+        setBrokenFiles(body.errors);
         // Narrowed against what the rail is SHOWING, not against everything on
         // disk: the active tag filter is part of the answer, or a scenario the
         // chips are hiding keeps its tick and "Run N selected" starts a run the
@@ -283,6 +287,17 @@ export function Sidebar({ onNavigate }: SidebarProps) {
           <Typography variant="body2" color="text.secondary">
             {t.sidebar.noScenarios}
           </Typography>
+        )}
+
+        {brokenFiles.length > 0 && (
+          <Alert severity="warning" sx={{ mt: 1 }}>
+            <AlertTitle>{t.sidebar.brokenFiles(brokenFiles.length)}</AlertTitle>
+            {brokenFiles.map(({ file, message: detail }) => (
+              <Box key={file} sx={{ overflowWrap: "anywhere" }}>
+                <code>{file}</code>: {detail}
+              </Box>
+            ))}
+          </Alert>
         )}
 
         {availableTags.length > 0 && (

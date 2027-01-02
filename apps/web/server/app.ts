@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { basename, extname, join } from "node:path";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import { serveStatic, upgradeWebSocket, websocket } from "hono/bun";
@@ -16,10 +16,12 @@ import {
   type YAMLMap as YamlMap,
 } from "yaml";
 import {
+  AD_HOC_SCENARIO_ID,
   findScenarioPath,
   loadScenariosDir,
   type Run,
   type Scenario,
+  type ScenarioListing,
   ScenarioSchema,
 } from "@gemma-e2e/core";
 import { errorFields, type Logger, noopLogger } from "@gemma-e2e/logger";
@@ -102,7 +104,6 @@ interface CreateRunBody {
   model?: unknown;
 }
 
-const AD_HOC_SCENARIO_ID = "ad-hoc";
 const AD_HOC_CASE_ID = "ad-hoc";
 const AD_HOC_MAX_STEPS = 20;
 /** A scenario id is also a filename, so it may not carry a path separator. */
@@ -203,8 +204,15 @@ export function createApp(deps: AppDeps) {
 
   app.get("/api/scenarios", async (c) => {
     try {
-      const scenarios = await loadScenariosDir(deps.scenariosDir);
-      return c.json({ scenarios });
+      const { scenarios, errors } = await loadScenariosDir(deps.scenariosDir);
+      const hasBrokenFiles = errors.length > 0;
+      if (hasBrokenFiles) {
+        log.warn("http.scenarios_skipped", { errors: errors.map((one) => one.message) });
+      }
+      return c.json({
+        scenarios,
+        errors: errors.map(({ path, detail }) => ({ file: basename(path), message: detail })),
+      });
     } catch (error) {
       log.error("http.scenarios_failed", {
         scenariosDir: deps.scenariosDir,
@@ -250,7 +258,7 @@ export function createApp(deps: AppDeps) {
     // Refused rather than merged or overwritten: these files are git-managed,
     // and a builder that silently replaces one would destroy reviewed work.
     // Looked up by id as well as by name: the same id in a `.yml` file, or
-    // declared inside another file, would make the whole listing fail to load.
+    // declared inside another file, would leave one of the two unlisted.
     const taken =
       (await Bun.file(path).exists()) ||
       (await findScenarioPath(deps.scenariosDir, scenario.id)) !== null;
@@ -484,9 +492,9 @@ export function createApp(deps: AppDeps) {
       return c.json({ error: "scenarioIds must not be empty" }, 400);
     }
 
-    let scenarios: Scenario[];
+    let listing: ScenarioListing;
     try {
-      scenarios = await loadScenariosDir(deps.scenariosDir);
+      listing = await loadScenariosDir(deps.scenariosDir);
     } catch (error) {
       log.error("http.scenarios_failed", {
         scenariosDir: deps.scenariosDir,
@@ -501,13 +509,14 @@ export function createApp(deps: AppDeps) {
     // leaves no way to say which ones ran -- the response body is an error, so
     // the ids of the accepted runs have nowhere to go, and the client cannot
     // safely retry the batch either.
-    const byId = new Map(scenarios.map((one) => [one.id, one] as const));
+    const byId = new Map(listing.scenarios.map((one) => [one.id, one] as const));
     const chosen: Scenario[] = [];
     for (const id of given) {
       const found = byId.get(id);
       const isKnown = found !== undefined;
       if (!isKnown) {
-        return c.json({ error: `no such scenario: ${id}` }, 404);
+        const missing = missingScenario(id, listing);
+        return c.json({ error: missing.error }, missing.status);
       }
       // Duplicates are kept rather than collapsed: running the same scenario
       // twice in one batch is a meaningful request (a flaky case seen twice),
@@ -1167,7 +1176,20 @@ function stripVideosPrefix(path: string): string {
   return path.replace(/^\/videos/, "");
 }
 
-type ScenarioResolution = { value: Scenario } | { error: string; status: 400 | 404 };
+interface ScenarioRefusal {
+  error: string;
+  status: 400 | 404;
+}
+
+type ScenarioResolution = { value: Scenario } | ScenarioRefusal;
+
+/** Tells a scenario whose file is broken from one that does not exist. */
+function missingScenario(id: string, { errors }: ScenarioListing): ScenarioRefusal {
+  const broken = errors.find(({ path }) => basename(path, extname(path)) === id);
+  return broken === undefined
+    ? { error: `no such scenario: ${id}`, status: 404 }
+    : { error: `scenario "${id}" cannot be loaded: ${broken.detail}`, status: 400 };
+}
 
 async function resolveScenario(
   body: CreateRunBody,
@@ -1207,17 +1229,17 @@ async function resolveScenario(
     return { error: "body must contain either scenarioId or prompt", status: 400 };
   }
 
-  let scenarios: Scenario[];
+  let listing: ScenarioListing;
   try {
-    scenarios = await loadScenariosDir(scenariosDir);
+    listing = await loadScenariosDir(scenariosDir);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return { error: message, status: 400 };
   }
 
-  const found = scenarios.find((s) => s.id === body.scenarioId);
+  const found = listing.scenarios.find((s) => s.id === body.scenarioId);
   if (found === undefined) {
-    return { error: `no such scenario: ${String(body.scenarioId)}`, status: 404 };
+    return missingScenario(String(body.scenarioId), listing);
   }
   return { value: found };
 }
