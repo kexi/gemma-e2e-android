@@ -1677,3 +1677,30 @@ describe("serverOptions", () => {
     expect(serverOptions(0, harness(), "0.0.0.0").hostname).toBe("0.0.0.0");
   });
 });
+
+describe("a scenario id with a dot", () => {
+  const body = { title: "Shop (web)", cases: [{ id: "buy", prompt: "Buy a coffee" }] };
+  const send = (method: string, id: string, payload?: unknown) =>
+    harness().request(method === "POST" ? "/api/scenarios" : `/api/scenarios/${id}`, {
+      method,
+      headers: { "content-type": "application/json" },
+      ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
+    });
+
+  test("can be created, edited and deleted", async () => {
+    const path = join(scenariosDir, "shop.web.yaml");
+
+    expect((await send("POST", "", { ...body, id: "shop.web" })).status).toBe(201);
+    expect((await send("PUT", "shop.web", { ...body, title: "Renamed" })).status).toBe(200);
+    expect(await readFile(path, "utf8")).toContain("title: Renamed");
+    expect((await send("DELETE", "shop.web")).status).toBe(204);
+    expect(await Bun.file(path).exists()).toBe(false);
+  });
+
+  test.each(["..", ".hidden", "shop.", "shop..web", "../shop.web", "shop.web/x"])(
+    "is refused as %s",
+    async (id) => {
+      expect((await send("POST", "", { ...body, id })).status).toBe(400);
+    },
+  );
+});
