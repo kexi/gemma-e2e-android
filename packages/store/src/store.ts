@@ -123,6 +123,7 @@ export interface AddStepInput {
   screenshotPath?: string | null | undefined;
   note?: string | null | undefined;
   personaReview?: PersonaReview | null | undefined;
+  llmDurationMs?: number | undefined;
 }
 
 export interface FinishInput {
@@ -370,6 +371,7 @@ export class Store {
       screenshotPath: input.screenshotPath ?? null,
       note: input.note ?? null,
       ...(input.personaReview === undefined ? {} : { personaReview: input.personaReview }),
+      ...(input.llmDurationMs === undefined ? {} : { llmDurationMs: input.llmDurationMs }),
       createdAt: new Date().toISOString(),
     };
 
@@ -582,6 +584,7 @@ function toStepDoc(step: Step): StepDoc {
     screenshotPath: step.screenshotPath,
     note: step.note,
     ...(step.personaReview === undefined ? {} : { personaReview: step.personaReview }),
+    ...(step.llmDurationMs === undefined ? {} : { llmDurationMs: step.llmDurationMs }),
     createdAt: step.createdAt,
   };
 }

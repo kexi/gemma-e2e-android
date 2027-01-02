@@ -63,6 +63,7 @@ export interface StoreLike {
     screenshotPath?: string | null | undefined;
     note?: string | null | undefined;
     personaReview?: PersonaReview | null | undefined;
+    llmDurationMs?: number | undefined;
   }): Promise<Step>;
   finishCase(
     runId: string,
@@ -565,6 +566,7 @@ async function runCase(ctx: CaseContext): Promise<CaseResult> {
         uiText,
         screenshotPath,
         note: stepNote,
+        llmDurationMs,
         ...(personaReview === undefined ? {} : { personaReview }),
       });
       emit({ type: "step_recorded", runId, caseId, step });

@@ -301,6 +301,8 @@ export const StepSchema = z.object({
    */
   personaReview: PersonaReviewSchema.nullable().optional(),
   note: z.string().nullable(),
+  /** How long the model took to choose the action. Absent on steps stored before it was kept. */
+  llmDurationMs: z.number().int().nonnegative().optional(),
   createdAt: z.string(),
 });
 

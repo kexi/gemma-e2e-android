@@ -506,6 +506,8 @@ function CaseAccordion({ caseRun, deferred }: { caseRun: CaseRun; deferred: bool
                     </Typography>
                     <Typography variant="caption" color="text.secondary">
                       {formatTime(step.createdAt, locale)}
+                      {step.llmDurationMs !== undefined &&
+                        ` · ${t.run.decidedIn((step.llmDurationMs / 1000).toFixed(1))}`}
                     </Typography>
                     {step.note !== null && (
                       <Alert severity="warning" sx={{ mt: 1 }}>

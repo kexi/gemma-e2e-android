@@ -1,5 +1,5 @@
 import { describeExpectation, describeTarget } from "@gemma-e2e/core/schema";
-import type { Action, Check, Run, RunStatus, Scenario } from "@gemma-e2e/core/schema";
+import type { Action, Check, Run, RunStatus, Scenario, Step } from "@gemma-e2e/core/schema";
 import type { DeviceStatus, ModelInfo } from "./client.ts";
 import type { RunEvent } from "./sse.ts";
 
@@ -199,11 +199,18 @@ export function renderRun(run: Run, style: Style): string {
     }
     lines.push(...checkLines(caseRun.checks, style));
     for (const step of caseRun.steps) {
-      lines.push(`  ${String(step.index).padStart(3)}  ${describeAction(step.action)}`);
+      lines.push(stepLine(step, style));
     }
   }
 
   return lines.join("\n");
+}
+
+/** The action, then how long the model took to choose it where that is known. */
+function stepLine({ index, action, llmDurationMs }: Step, style: Style): string {
+  const line = `  ${String(index).padStart(3)}  ${describeAction(action)}`;
+  const isTimed = llmDurationMs !== undefined;
+  return isTimed ? `${line}  ${style(`(${(llmDurationMs / 1000).toFixed(1)}s)`, "dim")}` : line;
 }
 
 /** One line per expectation the case was held to; none when it had none. */
@@ -239,14 +246,12 @@ export function describeAction(action: Action): string {
  * `action_executed` / `action_decided` restate what `step_recorded` already
  * said.
  *
- * *Why not render `action_decided` instead, or as well:* it is the only event
- * carrying `llmDurationMs`, so it is the tempting one — but the server replays a
+ * *Why not render `action_decided` instead, or as well:* the server replays a
  * stored timeline as `step_recorded` frames alone (apps/web/server/app.ts), and
  * a live run emits both for every step. Rendering `action_decided` leaves
  * `run watch` on a finished run printing no steps at all; rendering both prints
  * every live step twice. `step_recorded` is the one frame present on both paths,
- * so it is the one drawn, and the decision timing is given up with it. The
- * dashboard resolves the same conflict the same way (apps/web/src/pages/RunPage.tsx).
+ * so it is the one drawn. The dashboard resolves the same conflict the same way (apps/web/src/pages/RunPage.tsx).
  */
 export function renderEvent(event: RunEvent, style: Style): string | null {
   switch (event.type) {
@@ -255,7 +260,7 @@ export function renderEvent(event: RunEvent, style: Style): string | null {
     case "case_started":
       return `${style("case", "cyan")}  ${event.caseId}  ${event.caseRun.title}`;
     case "step_recorded":
-      return `  ${String(event.step.index).padStart(3)}  ${describeAction(event.step.action)}`;
+      return stepLine(event.step, style);
     case "case_finished": {
       const reason = event.reason === null ? "" : `  ${event.reason}`;
       const head = `${style(event.status, statusColor(event.status))}  ${event.caseId}${reason}`;
