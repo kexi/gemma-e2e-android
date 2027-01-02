@@ -233,6 +233,8 @@ gemma-e2e scenario apply scenarios/*.yaml  # create or update from YAML
 gemma-e2e scenario delete login
 
 gemma-e2e run start login --watch        # run a scenario, follow it, exit with its verdict
+gemma-e2e run start login shop --watch   # several, one after another
+gemma-e2e run start --tag web --watch    # every scenario with this tag
 gemma-e2e run start --prompt "buy a coffee" --title Coffee
 gemma-e2e run list                       # the most recent runs
 gemma-e2e run get <runId>                # one run, its cases and steps
@@ -260,8 +262,13 @@ Exit status makes the CLI usable as a CI gate directly:
 gemma-e2e run start checkout --watch || exit $?
 ```
 
+With several runs the status is the worst of them: 2 if any run reached no
+verdict, else 1 if any failed. `--tag` given twice picks scenarios that have both
+tags. It starts nothing when no scenario matches, or when a scenario file cannot be
+loaded, since that file may have been one of those asked for.
+
 `--junit=FILE` also writes the result as JUnit XML, which most CI systems show as
-a test report:
+a test report, with one suite per run:
 
 ```sh
 gemma-e2e run start checkout --watch --junit=report.xml

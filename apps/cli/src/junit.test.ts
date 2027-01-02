@@ -36,7 +36,7 @@ function runOf(overrides: Partial<Run>): Run {
 
 describe("renderJunit", () => {
   test("tells a failed case from one that reached no verdict", () => {
-    const xml = renderJunit(
+    const xml = renderJunit([
       runOf({
         status: "failed",
         cases: [
@@ -45,7 +45,7 @@ describe("renderJunit", () => {
           caseOf({ title: "Sign out", status: "error", verdictReason: "no device" }),
         ],
       }),
-    );
+    ]);
 
     expect(xml).toBe(`<?xml version="1.0" encoding="UTF-8"?>
 <testsuites>
@@ -63,20 +63,33 @@ describe("renderJunit", () => {
   });
 
   test("reports a run that ended before any case could fail", () => {
-    const xml = renderJunit(runOf({ status: "error", verdictReason: "cancelled" }));
+    const xml = renderJunit([runOf({ status: "error", verdictReason: "cancelled" })]);
 
     expect(xml).toContain('tests="1" failures="0" errors="1"');
     expect(xml).toContain('<error message="cancelled" />');
   });
 
   test("escapes what the model wrote, control characters included", () => {
-    const xml = renderJunit(
+    const xml = renderJunit([
       runOf({
         status: "failed",
         cases: [caseOf({ status: "failed", verdictReason: 'saw <b> & "x"\n\u0007' })],
       }),
-    );
+    ]);
 
     expect(xml).toContain('message="saw &lt;b&gt; &amp; &quot;x&quot;&#10;\uFFFD"');
+  });
+
+  test("gives each run a suite of its own", () => {
+    const xml = renderJunit([
+      runOf({ cases: [caseOf({})] }),
+      runOf({ scenarioId: "shop", title: "Shop", cases: [caseOf({ title: "Buys" })] }),
+    ]);
+
+    expect(xml.match(/<testsuite name="[^"]*"/g)).toEqual([
+      '<testsuite name="Login"',
+      '<testsuite name="Shop"',
+    ]);
+    expect(xml.match(/<testsuites>/g)).toHaveLength(1);
   });
 });

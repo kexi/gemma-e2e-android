@@ -230,6 +230,8 @@ gemma-e2e scenario apply scenarios/*.yaml  # YAML から作成または更新
 gemma-e2e scenario delete login
 
 gemma-e2e run start login --watch        # シナリオを実行して追跡し、その判定で終了
+gemma-e2e run start login shop --watch   # 複数のシナリオを順に実行
+gemma-e2e run start --tag web --watch    # このタグの付いたシナリオをすべて実行
 gemma-e2e run start --prompt "buy a coffee" --title Coffee
 gemma-e2e run list                       # 直近の run
 gemma-e2e run get <runId>                # 1 つの run とそのケース・ステップ
@@ -257,8 +259,13 @@ gemma-e2e device                         # エミュレータの状態
 gemma-e2e run start checkout --watch || exit $?
 ```
 
+複数の run を追跡したときは、最も悪い結果が終了ステータスになります。判定の出なかった
+run が 1 つでもあれば 2、なければ failed が 1 つでもあれば 1 です。`--tag` を 2 回指定
+すると、両方のタグが付いたシナリオを選びます。一致するシナリオがないときと、読み込めない
+シナリオファイルがあるときは、何も実行しません。そのファイルが対象だった可能性があるためです。
+
 `--junit=FILE` を付けると、結果を JUnit XML でも書き出します。多くの CI でテスト
-レポートとして表示できます。
+レポートとして表示できます。run ごとに 1 つのスイートになります。
 
 ```sh
 gemma-e2e run start checkout --watch --junit=report.xml

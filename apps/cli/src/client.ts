@@ -187,6 +187,15 @@ export class ApiClient {
     });
   }
 
+  /** One run per id, queued in the order given; an unknown id starts none of them. */
+  createRunBatch(scenarioIds: string[]): Promise<{ runIds: string[] }> {
+    return this.#json("/api/runs/batch", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ scenarioIds }),
+    });
+  }
+
   cancelRun(id: string): Promise<{ runId: string }> {
     return this.#json(`/api/runs/${encodeURIComponent(id)}/cancel`, {
       method: "POST",
@@ -210,9 +219,16 @@ export class ApiClient {
  * is what a proxy or a wrong port returns.
  */
 async function toApiError(res: Response, method: string, path: string): Promise<ApiError> {
-  const body = (await res.json().catch(() => ({}))) as { error?: unknown };
+  const body = (await res.json().catch(() => ({}))) as { error?: unknown; runIds?: unknown };
   const detail = typeof body.error === "string" ? body.error : null;
-  return new ApiError(res.status, detail ?? `${method} ${path} failed (${res.status})`);
+  // A batch can fail partway. The runs it did accept will still happen, and
+  // these ids are the only way to follow or cancel them.
+  const accepted = Array.isArray(body.runIds) ? body.runIds : [];
+  const started = accepted.length === 0 ? "" : ` (already started: ${accepted.join(", ")})`;
+  return new ApiError(
+    res.status,
+    `${detail ?? `${method} ${path} failed (${res.status})`}${started}`,
+  );
 }
 
 /**

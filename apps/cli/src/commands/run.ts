@@ -1,8 +1,14 @@
-import { isUnsettledRun, type Run } from "@gemma-e2e/core/schema";
+import { filterByTags, isUnsettledRun, type Run } from "@gemma-e2e/core/schema";
 import { parseCommand, rejectExtraOperands, requireOperand } from "../args.ts";
 import { ApiError, ConnectionError, type CreateRunRequest } from "../client.ts";
 import { type Context, printJson } from "../context.ts";
-import { EXIT_ERROR, EXIT_OK, type ExitCode, exitCodeForStatus } from "../exit-codes.ts";
+import {
+  EXIT_ERROR,
+  EXIT_OK,
+  type ExitCode,
+  exitCodeForStatus,
+  worstExitCode,
+} from "../exit-codes.ts";
 import { renderEvent, renderRun, renderRunList } from "../render.ts";
 import { renderJunit } from "../junit.ts";
 import { readSse, type RunEvent, toRunEvent } from "../sse.ts";
@@ -55,7 +61,18 @@ const START_OPTIONS = {
   title: { type: "string" },
   model: { type: "string" },
   junit: { type: "string" },
+  tag: { type: "string", short: "t", multiple: true },
 } as const;
+
+// A type rather than an interface: parseCommand takes an indexable record.
+type StartOptions = {
+  watch?: boolean;
+  prompt?: string;
+  title?: string;
+  model?: string;
+  junit?: string;
+  tag?: string[];
+};
 
 const WATCH_OPTIONS = { junit: { type: "string" } } as const;
 
@@ -63,7 +80,7 @@ export const RUN_HELP = helpText({
   usage: [`${PROGRAM} run COMMAND [ARG]...`],
   description: "Start runs and follow them to a verdict.",
   commands: [
-    { flags: "start", description: "start a run from a scenario or a prompt" },
+    { flags: "start", description: "start runs from scenarios or a prompt" },
     { flags: "list", description: "list the most recent runs" },
     { flags: "get RUN_ID", description: "show one run and its steps" },
     { flags: "watch RUN_ID", description: "follow a run's timeline to its verdict" },
@@ -74,13 +91,15 @@ export const RUN_HELP = helpText({
 const SUBCOMMAND_HELP: Record<string, string> = {
   start: helpText({
     usage: [
-      `${PROGRAM} run start [OPTION]... SCENARIO_ID`,
+      `${PROGRAM} run start [OPTION]... SCENARIO_ID...`,
+      `${PROGRAM} run start [OPTION]... --tag TAG`,
       `${PROGRAM} run start [OPTION]... --prompt TEXT`,
     ],
     description:
-      "Start a run, either from a stored scenario or from a one-off prompt.\n\nA stored scenario carries its own title and model, so --title and --model\nbelong to --prompt alone and are refused alongside a scenario id.\n\nWithout --watch the run id is printed and the command returns immediately.\nWith it, the run is followed to its verdict and the exit status reports it.",
+      "Start runs, either from stored scenarios or from a one-off prompt.\n\nSeveral scenarios each get a run of their own, and run one after another.\n--tag picks every scenario with that tag; given more than once, a scenario\nneeds all of the tags.\n\nA stored scenario carries its own title and model, so --title and --model\nbelong to --prompt alone and are refused alongside a scenario id.\n\nWithout --watch the run id is printed and the command returns immediately.\nWith it, every run is followed to its verdict. The exit status is 0 when all\nof them passed, 1 when one failed, and 2 when one reached no verdict.",
     options: [
       { flags: "-w, --watch", description: "follow the run and exit with its verdict" },
+      { flags: "-t, --tag=TAG", description: "run every scenario with this tag (repeatable)" },
       { flags: "-p, --prompt=TEXT", description: "run this prompt instead of a scenario" },
       { flags: "    --title=TEXT", description: "title for the ad-hoc run (needs --prompt)" },
       { flags: "    --model=ID", description: "model for the ad-hoc run (needs --prompt)" },
@@ -130,13 +149,7 @@ export async function runCommand(
     start: START_OPTIONS,
     watch: WATCH_OPTIONS,
   };
-  const parsed = parseCommand<{
-    watch?: boolean;
-    prompt?: string;
-    title?: string;
-    model?: string;
-    junit?: string;
-  }>(argv, optionsFor[subcommand] ?? {}, command);
+  const parsed = parseCommand<StartOptions>(argv, optionsFor[subcommand] ?? {}, command);
 
   answerHelpOrVersion(parsed.flags, help);
 
@@ -148,8 +161,7 @@ export async function runCommand(
 
   switch (subcommand) {
     case "start":
-      rejectExtraOperands(parsed.operands, 1, command);
-      return await startRun(context, parsed.operands[0], parsed.options, timing);
+      return await startRuns(context, parsed.operands, parsed.options, timing);
     case "list":
       rejectExtraOperands(parsed.operands, 0, command);
       return await listRuns(context);
@@ -163,28 +175,42 @@ export async function runCommand(
       rejectExtraOperands(parsed.operands, 1, command);
       return await watchAndReport(
         context,
-        requireOperand(parsed.operands, "run id", command),
+        [requireOperand(parsed.operands, "run id", command)],
         timing,
         junit,
       );
   }
 }
 
-async function startRun(
+async function startRuns(
   context: Context,
-  scenarioId: string | undefined,
-  options: { watch?: boolean; prompt?: string; title?: string; model?: string; junit?: string },
+  scenarioIds: string[],
+  options: StartOptions,
   timing: RunTiming,
 ): Promise<ExitCode> {
   // "Was --prompt typed" and "is its value usable" are kept apart on purpose:
   // conflating them made `--prompt ""` read as no prompt at all, so it slipped
   // past the checks below and silently started whatever the scenario id said.
   const hasPrompt = options.prompt !== undefined;
-  const hasScenario = scenarioId !== undefined;
+  const hasScenario = scenarioIds.length > 0;
+  const tags = options.tag ?? [];
+  const hasTag = tags.length > 0;
 
-  const hasNeither = !hasPrompt && !hasScenario;
+  const hasNeither = !hasPrompt && !hasScenario && !hasTag;
   if (hasNeither) {
-    throw new UsageError("missing scenario id (or --prompt)", ["run", "start"]);
+    throw new UsageError("missing scenario id (or --tag, or --prompt)", ["run", "start"]);
+  }
+  const hasTagConflict = hasTag && (hasPrompt || hasScenario);
+  if (hasTagConflict) {
+    throw new UsageError("--tag cannot be combined with a scenario id or --prompt", [
+      "run",
+      "start",
+    ]);
+  }
+  // Most likely an unset variable in a CI job.
+  const hasEmptyTag = tags.includes("");
+  if (hasEmptyTag) {
+    throw new UsageError("--tag cannot be empty", ["run", "start"]);
   }
   const hasBoth = hasPrompt && hasScenario;
   if (hasBoth) {
@@ -208,12 +234,12 @@ async function startRun(
   if (options.model !== undefined) {
     adHocOnly.push("--model");
   }
-  const hasAdHocOnly = hasScenario && adHocOnly.length > 0;
+  const hasAdHocOnly = !hasPrompt && adHocOnly.length > 0;
   if (hasAdHocOnly) {
-    throw new UsageError(`use ${adHocOnly.join(" and ")} with --prompt, not with a scenario id`, [
-      "run",
-      "start",
-    ]);
+    throw new UsageError(
+      `use ${adHocOnly.join(" and ")} with --prompt, not with stored scenarios`,
+      ["run", "start"],
+    );
   }
 
   const isReportUnreachable = options.junit !== undefined && options.watch !== true;
@@ -224,31 +250,77 @@ async function startRun(
     ]);
   }
 
-  const body: CreateRunRequest = hasPrompt
-    ? {
+  const runIds = hasPrompt
+    ? await createRun(context, {
         prompt: options.prompt as string,
         ...(options.title === undefined ? {} : { title: options.title }),
         ...(options.model === undefined ? {} : { model: options.model }),
-      }
-    : { scenarioId: scenarioId as string };
-
-  const { runId } = await context.client.createRun(body);
+      })
+    : await createScenarioRuns(
+        context,
+        hasTag ? await scenarioIdsTagged(context, tags) : scenarioIds,
+      );
 
   const isWatching = options.watch === true;
   if (!isWatching) {
-    if (context.json) {
-      printJson(context, { runId });
-      return EXIT_OK;
+    for (const runId of runIds) {
+      if (context.json) {
+        printJson(context, { runId });
+      } else {
+        context.out(runId);
+      }
     }
-    context.out(runId);
     return EXIT_OK;
   }
 
-  return await watchAndReport(context, runId, timing, options.junit);
+  return await watchAndReport(context, runIds, timing, options.junit);
+}
+
+async function createRun(context: Context, body: CreateRunRequest): Promise<string[]> {
+  const { runId } = await context.client.createRun(body);
+  return [runId];
+}
+
+async function createScenarioRuns(context: Context, ids: string[]): Promise<string[]> {
+  const [only, ...others] = ids;
+  const isSingle = only !== undefined && others.length === 0;
+  if (isSingle) {
+    return await createRun(context, { scenarioId: only });
+  }
+
+  const { runIds } = await context.client.createRunBatch(ids);
+  return runIds;
 }
 
 /**
- * Follows a run, then writes its report if one was asked for.
+ * The scenarios carrying every tag.
+ *
+ * Selecting none is an error, and so is a file the server could not load: its
+ * tags are unknown, so it may be one of those asked for. Going on would let a
+ * CI job pass without running the test it was there for.
+ */
+async function scenarioIdsTagged(context: Context, tags: string[]): Promise<string[]> {
+  const { scenarios, errors = [] } = await context.client.listScenarios();
+
+  const hasBrokenFiles = errors.length > 0;
+  if (hasBrokenFiles) {
+    const list = errors.map(({ file, message }) => `${file}: ${message}`).join("; ");
+    throw new Error(`cannot tell which scenarios have the tag; fix these files first: ${list}`);
+  }
+
+  const ids = filterByTags(scenarios, tags).map((one) => one.id);
+  const isNone = ids.length === 0;
+  if (isNone) {
+    throw new Error(`no scenario is tagged ${tags.join(" and ")}`);
+  }
+  return ids;
+}
+
+/**
+ * Follows each run in turn, then writes one report if it was asked for.
+ *
+ * In turn is also the order the server runs them in, so nothing is missed: the
+ * events of a run that got ahead are replayed when its turn to be shown comes.
  *
  * Read back from the server rather than collected from the stream, which may
  * have dropped and handed over to polling halfway through. A report that cannot
@@ -257,18 +329,29 @@ async function startRun(
  */
 async function watchAndReport(
   context: Context,
-  runId: string,
+  runIds: string[],
   timing: RunTiming,
   junit: string | undefined,
 ): Promise<ExitCode> {
-  const code = await watchRun(context, runId, timing);
-  if (junit === undefined) {
-    return code;
+  const codes: ExitCode[] = [];
+  for (const runId of runIds) {
+    codes.push(await watchRun(context, runId, timing));
   }
 
-  const { run } = await context.client.getRun(runId);
-  await Bun.write(junit, renderJunit(run));
-  return code;
+  const isSummaryUseful = runIds.length > 1 && !context.json;
+  if (isSummaryUseful) {
+    const passed = codes.filter((code) => code === EXIT_OK).length;
+    context.out(`${passed} of ${runIds.length} runs passed`);
+  }
+
+  if (junit !== undefined) {
+    const runs: Run[] = [];
+    for (const runId of runIds) {
+      runs.push((await context.client.getRun(runId)).run);
+    }
+    await Bun.write(junit, renderJunit(runs));
+  }
+  return worstExitCode(codes);
 }
 
 async function listRuns(context: Context): Promise<ExitCode> {
