@@ -8,6 +8,7 @@ import {
   CaseRunSchema,
   CaseStatusSchema,
   collectTags,
+  describeExpectation,
   describeTarget,
   filterByTags,
   isUnsettledRun,
@@ -661,5 +662,24 @@ describe("parseUiFormat", () => {
     expect(parseUiFormat(undefined)).toBe("text");
     expect(parseUiFormat("")).toBe("text");
     expect(parseUiFormat("json")).toBe("text");
+  });
+});
+
+describe("expectations on a case", () => {
+  test("are kept as written", () => {
+    const expectations = [{ text: "Order placed" }, { id: "errorMessage", absent: true }];
+    const parsed = TestCaseSchema.parse({ id: "buy", prompt: "buy", expect: expectations });
+    expect(parsed.expect).toEqual(expectations);
+  });
+
+  test("cannot be an empty list, which would check nothing", () => {
+    expect(TestCaseSchema.safeParse({ id: "buy", prompt: "buy", expect: [] }).success).toBe(false);
+  });
+
+  test("are described with every condition", () => {
+    expect(describeExpectation({ text: "$18.00", id: "cartTotal" })).toBe(
+      'text "$18.00" with id "cartTotal"',
+    );
+    expect(describeExpectation({ pattern: "^KCS-", absent: true })).toBe("no pattern /^KCS-/");
   });
 });

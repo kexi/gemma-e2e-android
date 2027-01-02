@@ -37,7 +37,7 @@ const INDENT = "  ";
  * `com.example:id/login_button` -> `login_button`; ids are noise beyond the
  * leaf. A DOM `id` has no such prefix, so this is the identity there.
  */
-function shortResourceId(resourceId: string): string {
+export function shortResourceId(resourceId: string): string {
   const slash = resourceId.lastIndexOf("/");
   const hasPackagePrefix = slash >= 0;
   return hasPackagePrefix ? resourceId.slice(slash + 1) : resourceId;
@@ -60,7 +60,7 @@ function isActionable(node: UiNode): boolean {
   return isInteractive && node.enabled;
 }
 
-function hasZeroArea(node: UiNode): boolean {
+export function hasZeroArea(node: UiNode): boolean {
   const { x1, y1, x2, y2 } = node.bounds;
   return x2 <= x1 || y2 <= y1;
 }
