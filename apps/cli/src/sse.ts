@@ -2,6 +2,7 @@ import type {
   Action,
   CaseRun,
   CaseStatus,
+  Check,
   RunStatus,
   Scenario,
   Step,
@@ -38,6 +39,7 @@ export type RunEvent =
       status: CaseStatus;
       reason: string | null;
       videoPath: string | null;
+      checks?: Check[] | undefined;
     }
   | { type: "run_finished"; runId: string; status: RunStatus; reason: string | null };
 

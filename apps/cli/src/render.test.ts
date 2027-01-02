@@ -394,3 +394,29 @@ describe("renderDevice", () => {
     expect(output).not.toContain("hardware");
   });
 });
+
+describe("checks", () => {
+  const checks = [
+    { expectation: { text: "Order placed" }, met: false },
+    { expectation: { text: "Error", absent: true }, met: true },
+  ];
+  const lines = '  expect  not met  text "Order placed"\n  expect  met  no text "Error"';
+
+  test("are listed under the case they belong to", () => {
+    const cases = RUN.cases.map((one) => ({ ...one, checks }));
+    expect(renderRun({ ...RUN, cases }, plain)).toContain(`no login button\n${lines}`);
+  });
+
+  test("follow the verdict on the live timeline", () => {
+    const event = {
+      type: "case_finished",
+      runId: "run-1",
+      caseId: "valid",
+      status: "failed",
+      reason: null,
+      videoPath: null,
+      checks,
+    } as const;
+    expect(renderEvent(event, plain)).toBe(`failed  valid\n${lines}`);
+  });
+});
