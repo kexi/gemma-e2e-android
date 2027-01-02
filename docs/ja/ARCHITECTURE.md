@@ -19,7 +19,7 @@ English: [../ARCHITECTURE.md](../ARCHITECTURE.md)
    Scenario (scenarios/login.yaml)
    ├─ id, title, target?, model?
    └─ cases: TestCase[]            (1 つ以上・宣言順に実行)
-      ├─ TestCase { id (slug), title?, prompt, model?, target?, maxSteps=20 }
+      ├─ TestCase { id (slug), title?, prompt, model?, target?, expect?, maxSteps=20 }
       └─ TestCase { … }
 
    Target = { platform: "android", package, activity? }
@@ -29,7 +29,7 @@ English: [../ARCHITECTURE.md](../ARCHITECTURE.md)
 
    Run  { id, scenarioId, title, status, verdictReason, startedAt, finishedAt }
    └─ CaseRun { caseId, order, title, prompt, model, status, verdictReason,
-      │          videoPath, … }
+      │          videoPath, checks?, … }
       └─ Step { index, action, uiText, screenshotPath, note, createdAt }
 ```
 

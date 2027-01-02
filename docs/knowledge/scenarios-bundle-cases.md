@@ -21,14 +21,14 @@ only groups and orders them.
    Scenario (scenarios/login.yaml)
    ├─ id, title, app?, model?, uiFormat?
    └─ cases: TestCase[]            (at least one, run in order)
-      ├─ TestCase { id (slug), title?, prompt, model?, uiFormat?, maxSteps=20 }
+      ├─ TestCase { id (slug), title?, prompt, model?, uiFormat?, expect?, maxSteps=20 }
       └─ TestCase { … }
 
    One execution of a scenario:
 
    Run  { id, scenarioId, title, status, verdictReason, startedAt, finishedAt }
    └─ CaseRun { caseId, order, title, prompt, model, uiFormat?, status, verdictReason,
-      │          videoPath, … }
+      │          videoPath, checks?, … }
       └─ Step { index, action, uiText, screenshotPath, note, createdAt }
 ```
 
@@ -50,3 +50,17 @@ stack and login session.
 
 *Why one failure does not stop the rest:* the point of bundling cases is to
 learn about all of them from one run. A run is `passed` only when every case is.
+
+**Expectations** (`case.expect`) let code confirm a verdict: a case the model
+passed fails when its final screen misses one. They are evaluated by
+`checkExpectations` in `packages/core` and stored on the `CaseRun` as `checks`.
+
+*Why they only lower a verdict:* an expectation can hold on a screen where the
+goal was still missed — a shop title is there before anything was bought — so
+meeting them does not outvote a model that reported `failed`.
+
+*Why the screen the model judged, not a fresh capture:* a message that fades
+would fail a correct verdict, and the stored `uiText` would not show why.
+
+*Why the model is not told:* the two are worth comparing only while independent,
+and the prompt the benchmarks were recorded with stays as it was.

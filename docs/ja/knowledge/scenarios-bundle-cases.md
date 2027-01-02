@@ -21,14 +21,14 @@ English: [../../knowledge/scenarios-bundle-cases.md](../../knowledge/scenarios-b
    Scenario (scenarios/login.yaml)
    ├─ id, title, app?, model?, uiFormat?
    └─ cases: TestCase[]            (1 つ以上・宣言順に実行)
-      ├─ TestCase { id (slug), title?, prompt, model?, uiFormat?, maxSteps=20 }
+      ├─ TestCase { id (slug), title?, prompt, model?, uiFormat?, expect?, maxSteps=20 }
       └─ TestCase { … }
 
    シナリオ 1 回の実行:
 
    Run  { id, scenarioId, title, status, verdictReason, startedAt, finishedAt }
    └─ CaseRun { caseId, order, title, prompt, model, uiFormat?, status, verdictReason,
-      │          videoPath, … }
+      │          videoPath, checks?, … }
       └─ Step { index, action, uiText, screenshotPath, note, createdAt }
 ```
 
@@ -49,3 +49,17 @@ English: [../../knowledge/scenarios-bundle-cases.md](../../knowledge/scenarios-b
 
 *なぜ 1 件失敗しても続行するか:* ケースを束ねる目的は、1 回の実行で全件について
 知ることだからです。run が `passed` になるのは全ケースが passed のときだけです。
+
+**期待する内容**(`case.expect`)は、判定をプログラムで確かめるためのものです。モデルが
+合格としたケースでも、最後の画面が 1 つでも満たさなければ failed になります。
+`packages/core` の `checkExpectations` が評価し、`CaseRun` に `checks` として保存します。
+
+*なぜ判定を下げるだけなのか:* ゴールを達成していない画面でも、期待する内容が表示されて
+いることはあります(店名は購入前から見えています)。そのため、すべて満たしていても、
+モデルの `failed` は覆しません。
+
+*なぜ撮り直さず、モデルが見た画面を使うのか:* 消えるメッセージがあると正しい判定まで
+失敗になり、保存した `uiText` を見ても理由が分からないためです。
+
+*なぜモデルに伝えないのか:* 互いに独立しているからこそ比べる意味があり、ベンチマークを
+取ったときのプロンプトも変えずに済むためです。
